@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mock LLM Control Panel</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #e2e8f0; }
+    h1 { font-size: 1.4rem; margin-bottom: 1rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem; }
+    label { display: block; font-size: 0.85rem; color: #94a3b8; margin-top: 0.6rem; }
+    input, select { width: 100%; box-sizing: border-box; padding: 0.45rem; margin-top: 0.2rem; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 4px; }
+    button { margin-top: 1rem; padding: 0.5rem 0.9rem; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; }
+    .btn-primary { background: #3b82f6; color: white; }
+    .btn-danger { background: #ef4444; color: white; margin-left: 0.5rem; }
+    .metrics { display: flex; gap: 1rem; margin-bottom: 1rem; }
+    .metric { flex: 1; background: #0f172a; padding: 0.75rem; border-radius: 6px; text-align: center; }
+    .metric strong { display: block; font-size: 1.5rem; color: #38bdf8; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid #334155; }
+    #status { font-size: 0.8rem; color: #4ade80; margin-left: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Mock LLM — Fault Injection & Telemetry</h1>
+
+  <div class="grid">
+    <div class="card">
+      <strong>Fault & Latency Parameters</strong>
+      <label>Base Latency (ms)</label>
+      <input id="latency_ms" type="number" value="50" min="0" />
+
+      <label>Jitter (ms)</label>
+      <input id="jitter_ms" type="number" value="0" min="0" />
+
+      <label>Error Rate (0.0 – 1.0)</label>
+      <input id="error_rate" type="number" step="0.05" min="0" max="1" value="0.0" />
+
+      <label>Failure Mode</label>
+      <select id="fail_mode">
+        <option value="http_503">HTTP 503 (Service Unavailable)</option>
+        <option value="http_500">HTTP 500 (Internal Error)</option>
+        <option value="http_429">HTTP 429 (Rate Limit)</option>
+        <option value="timeout">Timeout (30s stall)</option>
+        <option value="drop">TCP Connection Drop</option>
+        <option value="corrupt_json">Corrupt / Truncated JSON</option>
+      </select>
+
+      <label>Force Fail Next N Calls</label>
+      <input id="fail_next_n" type="number" value="0" min="0" />
+
+      <button class="btn-primary" onclick="applyConfig()">Apply Config</button>
+      <span id="status"></span>
+    </div>
+
+    <div class="card">
+      <strong>Live Call Stats</strong>
+      <div class="metrics" style="margin-top:0.75rem;">
+        <div class="metric"><strong id="total">0</strong>Total</div>
+        <div class="metric"><strong id="ok" style="color:#4ade80">0</strong>OK</div>
+        <div class="metric"><strong id="fail" style="color:#f87171">0</strong>Failed</div>
+      </div>
+
+      <table>
+        <thead><tr><th>Incident : Role</th><th>Calls</th></tr></thead>
+        <tbody id="keys"></tbody>
+      </table>
+
+      <button class="btn-danger" onclick="resetStats()">Reset Counters</button>
+    </div>
+  </div>
+
+  <script>
+    async function applyConfig() {
+      const payload = {
+        latency_ms: Number(document.getElementById('latency_ms').value),
+        jitter_ms: Number(document.getElementById('jitter_ms').value),
+        error_rate: Number(document.getElementById('error_rate').value),
+        fail_mode: document.getElementById('fail_mode').value,
+        fail_next_n: Number(document.getElementById('fail_next_n').value),
+      };
+      await fetch('/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const s = document.getElementById('status');
+      s.textContent = 'Saved';
+      setTimeout(() => (s.textContent = ''), 1500);
+    }
+
+    async function resetStats() {
+      await fetch('/admin/reset', { method: 'POST' });
+      refreshStats();
+    }
+
+    async function refreshStats() {
+      const res = await fetch('/admin/stats');
+      const data = await res.json();
+      document.getElementById('total').textContent = data.total_requests;
+      document.getElementById('ok').textContent = data.succeeded;
+      document.getElementById('fail').textContent = data.failed_injected;
+
+      const tbody = document.getElementById('keys');
+      const entries = Object.entries(data.calls_by_key || {}).sort();
+      tbody.innerHTML = entries.length
+        ? entries.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')
+        : '<tr><td colspan="2" style="color:#64748b">No requests yet</td></tr>';
+    }
+
+    setInterval(refreshStats, 1000);
+    refreshStats();
+  </script>
+</body>
+</html>

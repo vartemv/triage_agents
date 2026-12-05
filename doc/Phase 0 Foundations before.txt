@@ -1,0 +1,133 @@
+Phase 0 — Foundations (before touching Dapr)
+Goal: be able to explain these out loud, because the report and demo hinge on them.
+
+Delivery semantics: at-least-once vs at-most-once vs exactly-once; why "exactly-once side effects" is a myth and idempotency is the real tool.
+Idempotency: what makes an operation safe to retry; idempotency keys as dedup.
+Orchestration vs choreography: central coordinator vs event-reactive. Know the tradeoffs before you read Dapr's take.
+Optimistic concurrency / CAS / ETags: the mechanism behind the choreography fan-in counter.
+Durable execution / workflow replay: how a workflow survives a crash by replaying code and skipping completed steps.
+Deliverable: a one-page note in your own words. This becomes the "Key Concepts" section of your report.
+
+Phase 1 — Dapr building blocks, in isolation
+Learn each block with a throwaway toy, not the real system.
+
+Sidecar model + service invocation — run one Python service with a sidecar; call it.
+State store (Redis) — get/set, then ETag-based CAS (this is the fan-in counter mechanism).
+Pub/Sub — publish to a topic, subscribe from two services. Observe redelivery.
+Workflow — a 3-activity workflow; kill it mid-run and watch replay. Prove to yourself which code re-runs.
+Resiliency policies — retries, timeouts, circuit breakers via config (no code changes).
+Deliverable: 5 tiny working demos. Each maps directly to a required task.
+
+Phase 2 — The mock LLM (build this before any agent)
+A small HTTP service with the same API as the real LLM that returns recorded responses with configurable latency and error rate. This is the single most leverage-giving component — it makes failure and load experiments cheap, deterministic, and repeatable. Get it solid now.
+
+Phase 3 — Agents as plain services
+Build the three agents (evidence, threat-intel, critic) as separate Dapr services, pointed at the mock LLM. Also the single-agent baseline (one call, whole bundle).
+
+Threat-intel checks indicators against a local snapshot of abuse.ch lists — no live APIs.
+Keep agent logic dumb; the intelligence being measured is the system, not the decisions.
+Phase 4 — Architecture #1: Orchestration (start here — easier to debug)
+Dapr Workflow: fan-out to evidence + threat-intel → fan-in → critic. Add the append-only audit trail (Redis/Kafka stream) recording every input/output/decision with incident ID + timestamp.
+
+Phase 5 — Idempotency
+Add idempotency keys (e.g. incident-17/evidence-agent/attempt-1); store results in state, reuse on repeat. You'll prove the value later by diffing duplicate-call counts with/without keys under injected failures.
+
+Phase 6 — Architecture #2: Choreography
+Agents communicate only via pub/sub; partial results collected in state. Decide early how the critic knows all findings arrived — the counter-with-optimistic-concurrency pattern from Phase 1.2. This is the trickiest coordination problem in the project; budget for it.
+
+Phase 7 — Failure injection + experiment harness
+docker kill (not graceful stop) to simulate crashes mid-investigation.
+Scripts to run N concurrent incidents against the mock LLM.
+Metrics plumbing: per-incident latency, LLM call/token counts, completed vs lost, recovery time, audit-trail completeness.
+This is where the project gets genuinely hard and where the marks are — treat the measurement harness as a first-class deliverable, not an afterthought.
+
+Phase 8 — Run the four required experiments
+Architecture · Failures · Idempotency · Load. Each ≥3 repeats, report mean + variability, state hardware. Then plotting scripts.
+
+Phase 9 — Report, demo, polish
+8–12 page report, reproducible README (deploy + every experiment in a few commands), and the live demo (both architectures on one incident, kill-an-agent recovery, audit trail).
+
+
+bonus:
+Here's the single highest-leverage change, then the cluster of problems it opens up.
+
+The idea: make the agent set dynamic
+Add a router/triage agent (the spec lists this as optional) that decides which specialists to call per incident — e.g. a beaconing incident calls evidence + threat-intel, a scan incident calls evidence + a "scan-analyzer," a benign-looking one might call only evidence.
+
+This one change is the unlock, because it breaks the trivial count == 2 fan-in and forces you to solve the genuinely hard distributed-systems problems instead of hardcoding around them. Everything stays inside the project boundaries (same Dapr primitives, same experiments, same report structure) but the depth goes way up.
+
+Why it's more interesting
+Static set (count==2)	Dynamic set (router decides)
+Critic hardcodes "wait for 2"	Critic must learn the expected set at runtime
+Fan-in is a counter	Fan-in is a set-membership + completion problem
+Orchestration ≈ trivial	Orchestration must build the activity list dynamically
+Choreography race is mild	Choreography race is real: expected-set message can arrive after findings
+That last row is the gem. In choreography, a finding can land before the router's "this incident expects {evidence, scan-analyzer}" message. Now the critic has a finding but doesn't yet know how many to wait for. That's a real ordering/coordination problem with no hardcoded escape.
+
+The problems to solve (each teaches a distinct DS concept)
+1. Completion detection without a coordinator (choreography)
+How does the critic know "all expected findings arrived" when the expected set itself arrives as a message, possibly out of order? → teaches you can't assume message ordering; forces a state design that's correct regardless of arrival order (store findings as they come, store expected-set when it comes, check completion on every update).
+
+2. The stuck-incident problem (choreography's Achilles heel)
+Orchestration has a coordinator that can time out. Choreography has nobody watching. If an agent dies and never publishes, who declares the incident failed? → teaches that choreography trades central failure-handling for distributed liveness problems. Solutions: a reaper (periodic scan of state for stale incidents), per-incident Dapr actor reminders, or a deadline written at incident start. Pick one, measure recovery time, discuss the others. This is excellent report material and directly answers the research question.
+
+3. Duplicate detection under at-least-once (both, but sharper now)
+With a dynamic set, a redelivered finding could be miscounted. → teaches idempotency as set insertion, not increment (store findings in a map keyed by agent type — redelivery is a no-op; a counter would double-count). This is a concrete, demonstrable bug you can show with and without the fix in the idempotency experiment.
+
+4. Poison incidents (both)
+What if an incident causes an agent to crash every time it's processed? At-least-once redelivery → infinite crash loop. → teaches dead-letter queues and retry-budget. Add a max-attempts, route exhausted messages to a DLQ. Small addition, real production concept, great demo (show one poison incident not taking down the pipeline).
+
+5. Orchestration's replay hazard (orchestration)
+Dynamic fan-out tempts you to write non-deterministic workflow code (e.g. router result influences the activity list). If the router call isn't itself a recorded activity, replay produces a different set → corrupt workflow. → teaches the determinism constraint of durable/replay-based workflows — arguably the single most important thing to understand about Dapr Workflow. The fix (router decision must be an activity whose result is recorded) is subtle and a highlight for the report.
+
+What this buys you in the writeup
+Your research question is "latency, cost, reliability trade-offs between orchestration and choreography under failure." The dynamic set makes the comparison bite:
+
+Reliability: orchestration gets completion + timeout for free (Dapr tracks the activity set); choreography makes you build completion detection and liveness (the reaper) by hand. You can now say concretely what Dapr's workflow runtime is doing for you — because you had to reimplement it.
+Failure experiment gets a real finding: kill an agent mid-incident → orchestration retries via the workflow; choreography's incident hangs until the reaper fires. Measure both recovery times. That contrast is the paper.
+Idempotency experiment gets a visible bug (counter vs set) you can toggle.
+Scope guard
+Keep it to one extra specialist agent + the router — not a zoo. The point isn't more agents, it's that the count is unknown at compile time. Two possible sets ({evidence, threat-intel} vs {evidence, scan-analyzer}) is enough to force every problem above.
+
+If you want to go one notch further without new services: add key-based incident partitioning in choreography (partition the incidents topic by incident ID) and show it prevents duplicate agent processing under scale-out — that's the "control degree of parallelism" question made concrete.
+
+Want me to turn problems 1–2 (completion detection + the reaper for stuck incidents) into a concrete state-schema + ETag-CAS design? That's the pair where most of the new depth — and most of the report's payoff — lives.
+
+another build_order:
+Build order
+Step 1 — Mock LLM + one agent, no Dapr coordination
+Agent calls mock LLM over plain HTTP, returns a finding. No workflow, no pub/sub, no state. Goal: prove the agent logic and the LLM interface work. This is throwaway-simple and de-risks the boring plumbing first.
+
+Step 2 — Static agents, choreography-lite (or even direct), end-to-end
+All three agents (evidence, threat-intel, critic) wired together for one incident, static count == 2 fan-in. Get a decision out the other end.
+
+Here's the key question hidden in yours: which architecture first? Build orchestration first, not choreography — even though you're deferring the dynamic/router stuff. Reason: the project's own tip says so ("start with orchestration; it is easier to debug"), and Dapr Workflow gives you fan-in for free, so you get a working pipeline fast without hand-writing the ETag-CAS counter yet.
+
+So "without orchestrator" is the right instinct for step 1 (prove agents in isolation), but for the first full pipeline, use the Dapr Workflow orchestrator — it's less code than choreography, not more.
+
+Step 3 — Idempotency wrapper
+Add the state-store LLM cache. Now retries are safe. Small, isolated, testable.
+
+Step 4 — Choreography, static set
+Now write the pub/sub version with the hardcoded count == 2 fan-in (set-as-map, not counter). This is your first real hand-built coordination. Compare it against orchestration — you already have a baseline to check correctness against.
+
+Step 5 — Single-agent baseline
+Trivial once the LLM wrapper exists. Needed for the comparison experiments.
+
+Step 6 — Failure injection + measurement harness
+Only now, with both architectures working on a static set.
+
+Step 7 (optional) — go dynamic
+Then add the router/dynamic-set idea from the last message. By now you understand the static coordination cold, so the dynamic version's hard parts (ordering, completion detection, stuck incidents) are the only new thing you're fighting.
+
+Why this order
+Each step is independently runnable and testable — you're never debugging two new things at once.
+Orchestration-first gives you a correctness oracle: when you build choreography, you check its decisions against the workflow's on the same incidents.
+Idempotency before failure-injection means your failure experiments actually show the idempotency benefit (toggle it on/off).
+Dynamic set is last because it's the one piece that's interesting rather than necessary — if time runs short, you still have a complete, gradeable project at Step 6.
+One caution
+Don't skip Step 1's throwaway. The temptation is to jump straight to Dapr Workflow. But if the agent↔LLM interface has a bug and your workflow wiring has a bug, you won't know which is which. Get a bare agent returning a sane finding first.
+
+So, concretely: agents-in-isolation first (no Dapr), then static-set orchestration, then idempotency, then static-set choreography. Defer dynamic/router to the end.
+
+Want the Step 2 orchestration skeleton (workflow function + the three activity signatures) so you have a target to build toward?
