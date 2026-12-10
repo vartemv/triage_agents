@@ -5,36 +5,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/vartemv/triage-agents/internal/model"
 )
 
 type ThreatIntelAgent struct {
-	Name       string
-	Filesystem fs.FS
-	SourcePath string
+	Name     string
+	Snapshot *model.BlocklistSnapshot
 }
 
-func NewThreatIntelAgent(name string, filesystem fs.FS, sourcePath string) *ThreatIntelAgent {
+func NewThreatIntelAgent(name string, snapshot *model.BlocklistSnapshot) *ThreatIntelAgent {
 	return &ThreatIntelAgent{
-		Name:       name,
-		Filesystem: filesystem,
-		SourcePath: sourcePath,
+		Name:     name,
+		Snapshot: snapshot,
 	}
 }
 
 type IndicatorMatch struct {
-	Indicator  string                 `json:"indicator"`
-	Found      bool                   `json:"found"`
-	Entry      *model.BlocklistEntry  `json:"entry,omitempty"`
-	Confidence string                 `json:"confidence"`
+	Indicator  string                `json:"indicator"`
+	Found      bool                  `json:"found"`
+	Entry      *model.BlocklistEntry `json:"entry,omitempty"`
+	Confidence string                `json:"confidence"`
 }
 
 type ThreatIntelReport struct {
-	Matches      []IndicatorMatch `json:"matches"`
-	ThreatScore  int              `json:"threat_score"`
-	Summary      string           `json:"summary"`
+	Matches     []IndicatorMatch `json:"matches"`
+	ThreatScore int              `json:"threat_score"`
+	Summary     string           `json:"summary"`
 }
 
 func (tia *ThreatIntelAgent) Analyze(ctx context.Context, incident model.Incident) (model.Report, error) {
@@ -42,17 +39,12 @@ func (tia *ThreatIntelAgent) Analyze(ctx context.Context, incident model.Inciden
 	case <-ctx.Done():
 		return model.Report{Summary: "Timeout"}, errors.New("context done, didn't get blocklist data")
 	default:
-		// Load blocklist snapshot
-		snapshot, err := tia.loadBlocklistSnapshot()
-		if err != nil {
-			return model.Report{Summary: "Failed to load blocklist"}, err
-		}
 
 		// Extract indicators from incident
 		indicators := tia.extractIndicators(incident)
 
 		// Check indicators against blocklist
-		matches := tia.checkIndicators(snapshot, indicators)
+		matches := tia.checkIndicators(tia.Snapshot, indicators)
 
 		// Build report
 		report := tia.buildReport(matches)
@@ -67,20 +59,6 @@ func (tia *ThreatIntelAgent) Analyze(ctx context.Context, incident model.Inciden
 	}
 }
 
-func (tia *ThreatIntelAgent) loadBlocklistSnapshot() (*model.BlocklistSnapshot, error) {
-	data, err := fs.ReadFile(tia.Filesystem, tia.SourcePath)
-	if err != nil {
-		return nil, err
-	}
-
-	var snapshot model.BlocklistSnapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
-		return nil, err
-	}
-
-	return &snapshot, nil
-}
-
 func (tia *ThreatIntelAgent) extractIndicators(incident model.Incident) model.Indicators {
 	// Parse incident to get external IPs
 	parsed := model.ParseIncident(incident)
@@ -93,7 +71,6 @@ func (tia *ThreatIntelAgent) extractIndicators(incident model.Incident) model.In
 
 func (tia *ThreatIntelAgent) checkIndicators(snapshot *model.BlocklistSnapshot, indicators model.Indicators) []IndicatorMatch {
 	var matches []IndicatorMatch
-
 	// Check IPs
 	for _, ip := range indicators.IPs {
 		if entry, found := snapshot.MaliciousIPs[ip]; found {

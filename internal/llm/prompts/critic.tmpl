@@ -1,0 +1,21 @@
+Review the triage findings for incident {{.Incident.IncidentID}} and produce the final decision.
+
+Alert Trigger:
+- Timestamp: {{.Incident.Alert.Timestamp}}
+- Rule: {{.Incident.Alert.Rule}}
+- Source IP: {{.Incident.Alert.SrcIP}} -> Destination: {{.Incident.Alert.DstIP}}:{{.Incident.Alert.DstPort}}
+
+Deterministic Flow Metrics:
+- Total Flows: {{.TotalFlows}}
+- Failed Probes (S_, S_RA, INT): {{.FailedProbes}}
+- Established Flows: {{.EstablishedFlows}}
+- Unique Destination IPs: {{.UniqueDstIPs}}
+- Unique Destination Ports: {{.UniqueDstPorts}}
+- Unique External IPs ({{len .ExternalIPs}}): {{range .ExternalIPs}}{{.}} {{end}}
+
+Agent Findings (one entry per specialist agent that ran; content may itself be JSON):
+{{toJSON .Findings}}
+
+Weigh the findings against the deterministic metrics above. Decide one of: benign, suspicious, malicious, insufficient evidence.
+
+Respond ONLY with a valid JSON object matching AgentReport.

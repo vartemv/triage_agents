@@ -8,20 +8,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/vartemv/triage-agents/internal/model"
 )
-
-type BlocklistEntry struct {
-	Feed       string `json:"feed"`
-	Malware    string `json:"malware"`
-	Confidence string `json:"confidence"`
-	DstPort    string `json:"dst_port"`
-}
-
-type BlocklistSnapshot struct {
-	SnapshotDate     string                    `json:"snapshot_date"`
-	MaliciousIPs     map[string]BlocklistEntry `json:"malicious_ips"`
-	MaliciousDomains map[string]BlocklistEntry `json:"malicious_domains"`
-}
 
 func MergeReputationData(jsonPath, csvPath string) error {
 	// Read blocklist snapshot
@@ -44,7 +33,7 @@ func MergeReputationData(jsonPath, csvPath string) error {
 				time.Now().UTC().Format("2006-01-02 15:04:05"),
 				ip,
 				entry.DstPort,
-				"unknown",
+				"online",
 				"",
 				entry.Malware,
 			})
@@ -65,13 +54,13 @@ func MergeReputationData(jsonPath, csvPath string) error {
 	return nil
 }
 
-func readBlocklistSnapshot(path string) (*BlocklistSnapshot, error) {
+func readBlocklistSnapshot(path string) (*model.BlocklistSnapshot, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 
-	var snapshot BlocklistSnapshot
+	var snapshot model.BlocklistSnapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return nil, err
 	}
@@ -122,11 +111,12 @@ func appendToCSV(csvPath string, entries [][]string) error {
 	}
 	defer file.Close()
 
-	writer := csv.NewWriter(file)
-	defer writer.Flush()
-
 	for _, entry := range entries {
-		if err := writer.Write(entry); err != nil {
+		quoted := make([]string, len(entry))
+		for i, field := range entry {
+			quoted[i] = quoteCSVField(field)
+		}
+		if _, err := fmt.Fprintln(file, strings.Join(quoted, ",")); err != nil {
 			return err
 		}
 	}
@@ -134,3 +124,8 @@ func appendToCSV(csvPath string, entries [][]string) error {
 	return nil
 }
 
+// quoteCSVField wraps a field in double quotes, matching the source file's
+// style, and escapes any embedded quotes by doubling them per RFC 4180.
+func quoteCSVField(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}

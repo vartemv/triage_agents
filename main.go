@@ -8,6 +8,7 @@ import (
 	"github.com/vartemv/triage-agents/cmd/agents"
 	"github.com/vartemv/triage-agents/internal/llm"
 	"github.com/vartemv/triage-agents/internal/model/dataloader"
+	"github.com/vartemv/triage-agents/internal/store"
 )
 
 func main() {
@@ -19,6 +20,8 @@ func main() {
 	}
 
 	dl := dataloader.NewDirJSONLoader(os.DirFS("."), "data/bundles/incidents")
+	dlCSV := dataloader.NewDirCSVLoader(os.DirFS("."), "data/reputation/ipblocklist_aggressive.csv")
+	store := store.NewInMemoryStore()
 
 	incidents, err := dl.Load(context.Background())
 	if err != nil {
@@ -31,7 +34,34 @@ func main() {
 		fmt.Println(err.Error())
 		return
 	}
-	fmt.Printf("%v", report)
+	fmt.Printf("%v \n", report)
+	store.AddReports(incidents[0].IncidentID, report)
+	csv, err := dlCSV.Load(context.Background())
+	if err != nil {
+		fmt.Println(err.Error())
+		return
+	}
+
+	threatIntel := agents.NewThreatIntelAgent("threat-intel", csv)
+	report, err = threatIntel.Analyze(context.Background(), incidents[0])
+	if err != nil {
+		fmt.Println(err.Error())
+		return
+	}
+	// fmt.Printf("%v", report)
+	store.AddReports(incidents[0].IncidentID, report)
+
+	// reports, err := store.GetReports(context.Background(), incidents[0].IncidentID)
+	// fmt.Printf("%v\n", reports[0].Summary)
+
+	critic := agents.NewCriticAgent("critic", pc, c, store)
+
+	report, err = critic.Analyze(context.Background(), incidents[0])
+	if err != nil {
+		fmt.Println(err.Error())
+		return
+	}
+	fmt.Printf("%v\n", report)
 }
 
 func InitDependencies() (*llm.PromptCreator, *llm.LLMClient, error) {
