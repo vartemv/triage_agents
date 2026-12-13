@@ -1,0 +1,144 @@
+services:
+  ############################
+  # Redis - state store + pub/sub broker
+  ############################
+  redis:
+    image: "redis:alpine"
+    ports:
+      - "6380:6379"
+    networks:
+      - triage-agents
+
+  ############################
+  # Dapr placement service
+  ############################
+  placement:
+    image: "daprio/dapr"
+    command: ["./placement", "-port", "50007"]
+    ports:
+      - "50007:50007"
+    networks:
+      - triage-agents
+
+  ############################
+  # Mock LLM
+  ############################
+  llm-mock:
+    build:
+      context: .
+      dockerfile: cmd/llm_mock/Dockerfile
+    ports:
+      - "8080:8080"
+    networks:
+      - triage-agents
+
+  ############################
+  # Evidence agent + Dapr sidecar
+  ############################
+  evidence-agent:
+    build:
+      context: .
+      dockerfile: cmd/evidence-agent/Dockerfile
+    environment:
+      - PORT=50051
+      - LLM_BASE_URL=http://llm-mock:8080/v1
+    depends_on:
+      - redis
+      - placement
+      - llm-mock
+    networks:
+      - triage-agents
+  evidence-agent-dapr:
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "evidence-agent",
+     "-app-port", "50051",
+     "-app-protocol", "grpc",
+     "-placement-host-address", "placement:50007",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - evidence-agent
+    network_mode: "service:evidence-agent"
+
+  ############################
+  # Threat-intel agent + Dapr sidecar
+  ############################
+  threatintel-agent:
+    build:
+      context: .
+      dockerfile: cmd/threatintel-agent/Dockerfile
+    environment:
+      - PORT=50052
+    depends_on:
+      - redis
+      - placement
+    networks:
+      - triage-agents
+  threatintel-agent-dapr:
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "threat-intel-agent",
+     "-app-port", "50052",
+     "-app-protocol", "grpc",
+     "-placement-host-address", "placement:50007",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - threatintel-agent
+    network_mode: "service:threatintel-agent"
+
+  ############################
+  # Critic agent + Dapr sidecar
+  ############################
+  critic-agent:
+    build:
+      context: .
+      dockerfile: cmd/critic-agent/Dockerfile
+    environment:
+      - PORT=50053
+      - LLM_BASE_URL=http://llm-mock:8080/v1
+    depends_on:
+      - redis
+      - placement
+      - llm-mock
+    networks:
+      - triage-agents
+  critic-agent-dapr:
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "critic-agent",
+     "-app-port", "50053",
+     "-app-protocol", "grpc",
+     "-placement-host-address", "placement:50007",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - critic-agent
+    network_mode: "service:critic-agent"
+
+  ############################
+  # Diagrid dev-dashboard
+  ############################
+  dev-dashboard:
+    build:
+      context: ./dev-dashboard
+      dockerfile: Dockerfile
+    ports:
+      - "9090:9090"
+    depends_on:
+      - placement
+    networks:
+      - triage-agents
+
+networks:
+  triage-agents:
