@@ -1,0 +1,26 @@
+syntax = "proto3";
+package grpc;
+
+option go_package = "github.com/vartemv/triage-agents/internal/grpc";
+
+service ReportHandler {
+    rpc Analyze(Incident) returns (Report);
+}
+
+message Alert {
+    string timestamp = 1;
+    string rule = 2;
+    string src_ip = 3;
+    string dst_ip = 4;
+    string dst_port = 5;
+}
+
+message Incident {
+    string incident_id = 1;
+    Alert alert = 2;
+    repeated string telemetry = 3;
+}
+
+message Report {
+    string summary = 1;
+}
