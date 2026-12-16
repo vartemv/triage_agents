@@ -42,3 +42,4 @@ func (ea *EvidenceAgent) Analyze(ctx context.Context, incident model.Incident) (
 		return model.Report{Summary: response}, nil
 	}
 }
+

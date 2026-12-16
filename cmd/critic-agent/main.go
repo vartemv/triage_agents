@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 
+	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/cmd/agents"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/llm"
@@ -18,7 +19,12 @@ func main() {
 		log.Fatal(err)
 	}
 	client := llm.NewClient()
-	reportStore := store.NewInMemoryStore()
+	dClient, err := dapr.NewClient()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	reportStore := store.NewDaprStore(dClient, "statestore")
 
 	criticAgent := agents.NewCriticAgent("critic", pc, client, reportStore)
 	server := agents.NewAgentServer(criticAgent)

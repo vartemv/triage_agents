@@ -21,6 +21,18 @@ services:
       - triage-agents
 
   ############################
+  # Dapr scheduler service
+  ############################
+  scheduler:
+    image: "daprio/dapr"
+    command: ["./scheduler", "--port", "50006"]
+    user: root
+    ports:
+      - "50006:50006"
+    networks:
+      - triage-agents
+
+  ############################
   # Mock LLM
   ############################
   llm-mock:
@@ -31,6 +43,35 @@ services:
       - "8080:8080"
     networks:
       - triage-agents
+
+  ############################
+  # Orhestration workflow + Dapr sidecar
+  ############################
+  orchestration:
+    build:
+      context: .
+      dockerfile: cmd/patterns/orchestration/Dockerfile
+    volumes:
+      - "./data/bundles/incidents/:/app/data/bundles/incidents:ro,z"
+    depends_on:
+      - redis
+      - placement
+    networks:
+      - triage-agents
+  orchestation-agent-dapr:
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "orchestration",
+     "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - orchestration
+    network_mode: "service:orchestration"
 
   ############################
   # Evidence agent + Dapr sidecar
@@ -55,6 +96,7 @@ services:
      "-app-port", "50051",
      "-app-protocol", "grpc",
      "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
@@ -65,7 +107,7 @@ services:
     network_mode: "service:evidence-agent"
 
   ############################
-  # Threat-intel agent + Dapr sidecar
+  # Threatintel agent + Dapr sidecar
   ############################
   threatintel-agent:
     build:
@@ -81,10 +123,11 @@ services:
   threatintel-agent-dapr:
     image: "daprio/daprd:edge"
     command: ["./daprd",
-     "-app-id", "threat-intel-agent",
+     "-app-id", "threatintel-agent",
      "-app-port", "50052",
      "-app-protocol", "grpc",
      "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
@@ -117,6 +160,7 @@ services:
      "-app-port", "50053",
      "-app-protocol", "grpc",
      "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
