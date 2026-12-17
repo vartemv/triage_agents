@@ -90,7 +90,7 @@ func InitRegistry() (*workflow.Registry, dapr.Client) {
 		log.Fatal(err)
 	}
 
-	store := store.NewDaprStore(client, "statestore")
+	store := store.NewDaprStore(client, "statestore", 5)
 
 	SaveFindingActivity = NewSaveFindingActivity(store)
 

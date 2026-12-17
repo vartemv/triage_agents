@@ -24,7 +24,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	reportStore := store.NewDaprStore(dClient, "statestore")
+	reportStore := store.NewDaprStore(dClient, "statestore", 5)
 
 	criticAgent := agents.NewCriticAgent("critic", pc, client, reportStore)
 	server := agents.NewAgentServer(criticAgent)
