@@ -178,7 +178,22 @@ services:
       context: ./dev-dashboard
       dockerfile: Dockerfile
     ports:
-      - "9090:9090"
+      - "9191:9191"
+    volumes:
+      - "./dapr_components/:/components:z"
+    environment:
+      DEVDASHBOARD_MODE: compose
+      DEVDASHBOARD_RESOURCES_PATH: /components
+      DEVDASHBOARD_STATESTORE_FILE: /components/statestore.yaml
+      DEVDASHBOARD_APP_COUNT: "4"
+      DEVDASHBOARD_APP_0_ID: evidence-agent
+      DEVDASHBOARD_APP_0_DAPR_HTTP: http://evidence-agent:3500
+      DEVDASHBOARD_APP_1_ID: threatintel-agent
+      DEVDASHBOARD_APP_1_DAPR_HTTP: http://threatintel-agent:3500
+      DEVDASHBOARD_APP_2_ID: critic-agent
+      DEVDASHBOARD_APP_2_DAPR_HTTP: http://critic-agent:3500
+      DEVDASHBOARD_APP_3_ID: orchestration
+      DEVDASHBOARD_APP_3_DAPR_HTTP: http://orchestration:3500
     depends_on:
       - placement
     networks:

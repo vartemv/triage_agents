@@ -14,6 +14,7 @@ import (
 
 type Finding struct {
 	IncidentID string
+	AgentName  string
 	Report     model.Report
 }
 
@@ -37,12 +38,13 @@ func OrchestrationWorkflow(ctx *workflow.WorkflowContext) (any, error) {
 		tasks[i] = ctx.CallActivity(AgentActivity, workflow.WithActivityInput(AgentInput{AgentName: agent, Incident: &input}))
 	}
 
+	// Tasks and agentNames are synchrnised by index so we can get agents in the right order
 	for i, task := range tasks {
 		if err := task.Await(&reports[i]); err != nil {
 			return nil, err
 		}
 
-		agentFinding := Finding{IncidentID: input.IncidentId, Report: reports[i]}
+		agentFinding := Finding{IncidentID: input.IncidentId, Report: reports[i], AgentName: agentNames[i]}
 		if err := ctx.CallActivity(SaveFindingActivity, workflow.WithActivityInput(agentFinding)).Await(nil); err != nil {
 			return nil, err
 		}
@@ -113,6 +115,6 @@ func NewSaveFindingActivity(s store.ReportStore) func(workflow.ActivityContext) 
 		if err := ctx.GetInput(&in); err != nil {
 			return nil, err
 		}
-		return nil, s.AddReports(ctx.Context(), in.IncidentID, in.Report)
+		return nil, s.AddReports(ctx.Context(), in.IncidentID, in.AgentName, in.Report)
 	}
 }

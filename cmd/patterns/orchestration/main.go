@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/dapr/durabletask-go/workflow"
 	dapr "github.com/dapr/go-sdk/client"
@@ -23,7 +25,8 @@ func main() {
 	}
 	fmt.Println("Worker initialized")
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
 	if err = wclient.StartWorker(ctx, r); err != nil {
 		log.Fatal(err)
 	}
@@ -64,7 +67,8 @@ func main() {
 		fmt.Printf("output: %s\n", result.Output.GetValue())
 	}
 
-	cancel()
+	fmt.Println("worker running, waiting for shutdown signal")
+	<-ctx.Done()
 	fmt.Println("workflow worker successfully shutdown")
 }
 

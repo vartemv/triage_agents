@@ -35,7 +35,7 @@ func main() {
 		return
 	}
 	fmt.Printf("%v \n", report)
-	store.AddReports(context.Background(), incidents[0].IncidentID, report)
+	store.AddReports(context.Background(), incidents[0].IncidentID, "evidence-agent", report)
 	csv, err := dlCSV.Load(context.Background())
 	if err != nil {
 		fmt.Println(err.Error())
@@ -49,7 +49,7 @@ func main() {
 		return
 	}
 	// fmt.Printf("%v", report)
-	store.AddReports(context.Background(), incidents[0].IncidentID, report)
+	store.AddReports(context.Background(), incidents[0].IncidentID, "threatintel-agent", report)
 
 	// reports, err := store.GetReports(context.Background(), incidents[0].IncidentID)
 	// fmt.Printf("%v\n", reports[0].Summary)

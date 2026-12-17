@@ -28,7 +28,7 @@ func NewCriticAgent(name string, pc *llm.PromptCreator, c *llm.LLMClient, store 
 
 type criticInput struct {
 	model.ParsedIncident
-	Findings []model.Report `json:"findings"`
+	Findings map[string]model.Report `json:"findings"`
 }
 
 func (ca *CriticAgent) Analyze(ctx context.Context, incident model.Incident) (model.Report, error) {
@@ -41,6 +41,10 @@ func (ca *CriticAgent) Analyze(ctx context.Context, incident model.Incident) (mo
 		findings, err := ca.Store.GetReports(ctx, incident.IncidentID)
 		if err != nil {
 			return model.Report{Summary: "Failed to load findings"}, err
+		}
+
+		for key, value := range findings {
+			fmt.Printf("Seeing %s : %v\n", key, value)
 		}
 
 		data := criticInput{
