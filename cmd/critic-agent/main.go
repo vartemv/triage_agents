@@ -25,9 +25,10 @@ func main() {
 	}
 
 	reportStore := store.NewDaprStore(dClient, "statestore", 5)
+	cacheStore := store.NewCacheDaprStore(dClient, "llmcache")
 
 	criticAgent := agents.NewCriticAgent("critic", pc, client, reportStore)
-	server := agents.NewAgentServer(criticAgent)
+	server := agents.NewAgentServer(criticAgent, "critic", cacheStore)
 
 	port := os.Getenv("PORT")
 	if port == "" {

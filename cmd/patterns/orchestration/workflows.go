@@ -38,7 +38,7 @@ func OrchestrationWorkflow(ctx *workflow.WorkflowContext) (any, error) {
 		tasks[i] = ctx.CallActivity(AgentActivity, workflow.WithActivityInput(AgentInput{AgentName: agent, Incident: &input}))
 	}
 
-	// Tasks and agentNames are synchrnised by index so we can get agents in the right order
+	// Tasks and agentNames are synchronised by index so we can get agents in the right order
 	for i, task := range tasks {
 		if err := task.Await(&reports[i]); err != nil {
 			return nil, err

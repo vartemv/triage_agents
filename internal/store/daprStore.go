@@ -30,7 +30,7 @@ func (ds *DaprStore) getReports(ctx context.Context, incidentID string) (map[str
 		return nil, "", err
 	}
 	if len(item.Value) == 0 {
-		return nil, "", nil
+		return nil, item.Etag, nil
 	}
 	var reports map[string]model.Report
 	if err := json.Unmarshal(item.Value, &reports); err != nil {

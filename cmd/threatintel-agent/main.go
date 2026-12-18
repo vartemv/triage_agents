@@ -6,9 +6,11 @@ import (
 	"net"
 	"os"
 
+	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/cmd/agents"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/model/dataloader"
+	"github.com/vartemv/triage-agents/internal/store"
 	"google.golang.org/grpc"
 )
 
@@ -19,8 +21,14 @@ func main() {
 		log.Fatal(err)
 	}
 
+	dClient, err := dapr.NewClient()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	cacheStore := store.NewCacheDaprStore(dClient, "llmcache")
 	threatIntelAgent := agents.NewThreatIntelAgent("threat-intel", snapshot)
-	server := agents.NewAgentServer(threatIntelAgent)
+	server := agents.NewAgentServer(threatIntelAgent, "threat-intel", cacheStore)
 
 	port := os.Getenv("PORT")
 	if port == "" {
