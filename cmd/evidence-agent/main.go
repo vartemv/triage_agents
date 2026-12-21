@@ -1,16 +1,28 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"log"
-	"net"
-	"os"
+	"time"
 
 	dapr "github.com/dapr/go-sdk/client"
+	"github.com/dapr/go-sdk/service/common"
+
 	"github.com/vartemv/triage-agents/cmd/agents"
+	spec "github.com/vartemv/triage-agents/internal/agents"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/llm"
+	"github.com/vartemv/triage-agents/internal/model"
 	"github.com/vartemv/triage-agents/internal/store"
-	"google.golang.org/grpc"
+)
+
+const (
+	pubsubComponentName = "incidentspubsub"
+	pubsubIncidentTopic = "incidents"
+	pubsubFindingsTopic = "findings"
+	agentName           = "evidence-agent"
 )
 
 func main() {
@@ -26,25 +38,52 @@ func main() {
 	}
 
 	cacheStore := store.NewCacheDaprStore(dClient, "llmcache")
+	reportStore := store.NewDaprStore(dClient, "statestore", 5)
+	evidenceAgent := agents.NewEvidenceAgent(agentName, pc, client)
 
-	evidenceAgent := agents.NewEvidenceAgent("evidence", pc, client)
-	server := agents.NewAgentServer(evidenceAgent, "evidence", cacheStore)
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "50051"
+	sub := &common.Subscription{
+		PubsubName: pubsubComponentName,
+		Topic:      pubsubIncidentTopic,
+		Route:      "/" + pubsubIncidentTopic,
 	}
 
-	lis, err := net.Listen("tcp", ":"+port)
+	err = agents.RegisterAgentServer(evidenceAgent, agentName, cacheStore, reportStore, dClient,
+		agents.Subscription{Sub: sub, Handler: NewIncidentHandler(evidenceAgent, dClient, agentName, cacheStore, reportStore)})
 	if err != nil {
 		log.Fatal(err)
+		return
+	}
+}
+
+func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string, cacheStore store.CacheStore, reportStore store.ReportStore) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
+	return func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
+		var incident pb.Incident
+		if err := json.Unmarshal(e.Data.([]byte), &incident); err != nil {
+			return false, err
+		}
+
+		incidentModel := agents.ToModelIncident(&incident)
+
+		report, err := agents.AnalyzeAndRecord(ctx, agent, agentName, incidentModel, cacheStore, reportStore)
+		if err != nil {
+			return true, err
+		}
+
+		finding := model.FindingEvent{
+			Incident:  incidentModel,
+			AgentName: agentName,
+			Report:    report,
+		}
+
+		err = dClient.PublishEvent(context.Background(), pubsubComponentName, pubsubFindingsTopic, finding)
+		if err != nil {
+			return true, err
+		}
+
+		fmt.Println("Published data from evidence-agent:", incident.IncidentId)
+
+		time.Sleep(time.Second)
+		return false, nil
 	}
 
-	grpcServer := grpc.NewServer()
-	pb.RegisterReportHandlerServer(grpcServer, server)
-
-	log.Printf("evidence-agent listening on :%s", port)
-	if err := grpcServer.Serve(lis); err != nil {
-		log.Fatal(err)
-	}
 }

@@ -6,17 +6,10 @@ import (
 	"github.com/dapr/durabletask-go/workflow"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/model"
-	"github.com/vartemv/triage-agents/internal/store"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
-
-type Finding struct {
-	IncidentID string
-	AgentName  string
-	Report     model.Report
-}
 
 type AgentInput struct {
 	AgentName string
@@ -38,17 +31,14 @@ func OrchestrationWorkflow(ctx *workflow.WorkflowContext) (any, error) {
 		tasks[i] = ctx.CallActivity(AgentActivity, workflow.WithActivityInput(AgentInput{AgentName: agent, Incident: &input}))
 	}
 
-	// Tasks and agentNames are synchronised by index so we can get agents in the right order
+	// Tasks and agentNames are synchronised by index so we can get agents in the right order.
+	// AgentActivity's underlying gRPC call already persists each report into the
+	// ReportStore (see AnalyzeAndRecord in cmd/agents/server.go), so there's no
+	// separate save step needed here.
 	for i, task := range tasks {
 		if err := task.Await(&reports[i]); err != nil {
 			return nil, err
 		}
-
-		agentFinding := Finding{IncidentID: input.IncidentId, Report: reports[i], AgentName: agentNames[i]}
-		if err := ctx.CallActivity(SaveFindingActivity, workflow.WithActivityInput(agentFinding)).Await(nil); err != nil {
-			return nil, err
-		}
-
 	}
 
 	var criticOutput model.Report
@@ -93,28 +83,3 @@ func AgentActivity(ctx workflow.ActivityContext) (any, error) {
 	return getReport(ctx, input)
 }
 
-func toPBIncident(inc model.Incident) pb.Incident {
-	return pb.Incident{
-		IncidentId: inc.IncidentID,
-		Alert: &pb.Alert{
-			Timestamp: inc.Alert.Timestamp,
-			Rule:      inc.Alert.Rule,
-			SrcIp:     inc.Alert.SrcIP,
-			DstIp:     inc.Alert.DstIP,
-			DstPort:   inc.Alert.DstPort,
-		},
-		Telemetry: inc.Telemetry,
-	}
-}
-
-var SaveFindingActivity func(workflow.ActivityContext) (any, error)
-
-func NewSaveFindingActivity(s store.ReportStore) func(workflow.ActivityContext) (any, error) {
-	return func(ctx workflow.ActivityContext) (any, error) {
-		var in Finding
-		if err := ctx.GetInput(&in); err != nil {
-			return nil, err
-		}
-		return nil, s.AddReports(ctx.Context(), in.IncidentID, in.AgentName, in.Report)
-	}
-}

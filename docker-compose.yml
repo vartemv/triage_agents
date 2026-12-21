@@ -71,6 +71,9 @@ services:
       - "./dapr_components/:/components:z"
     depends_on:
       - orchestration
+      - evidence-agent
+      - threatintel-agent
+      - critic-agent
     network_mode: "service:orchestration"
 
   ############################

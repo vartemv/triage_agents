@@ -2,49 +2,114 @@ package agents
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"log"
+	"net"
+	"os"
 
+	dapr "github.com/dapr/go-sdk/client"
+	"github.com/dapr/go-sdk/service/common"
+	daprdgrpc "github.com/dapr/go-sdk/service/grpc"
 	"github.com/vartemv/triage-agents/internal/agents"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/model"
 	"github.com/vartemv/triage-agents/internal/store"
+	"google.golang.org/grpc"
 )
 
 type agentServer struct {
 	agent     agents.Agent
 	agentName string
 	cache     store.CacheStore
+	reports   store.ReportStore
 	pb.UnimplementedReportHandlerServer
 }
 
+// Subscription pairs a pub/sub subscription with the handler that should run
+// for events it delivers, so a single agent server can listen on more than
+// one topic (e.g. critic-agent needs both "findings" and "expectedset").
+type Subscription struct {
+	Sub     *common.Subscription
+	Handler common.TopicEventHandler
+}
+
+func RegisterAgentServer(agent agents.Agent, agentName string, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client, subs ...Subscription) error {
+	server := NewAgentServer(agent, agentName, cache, reports)
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		log.Fatalf("Port was not specified")
+		return errors.New("Port was not specified")
+	}
+
+	lis, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		log.Fatal(err)
+		return err
+	}
+
+	grpcServer := grpc.NewServer()
+	pb.RegisterReportHandlerServer(grpcServer, server)
+
+	svc := daprdgrpc.NewServiceWithGrpcServer(lis, grpcServer)
+
+	for _, s := range subs {
+		if err := svc.AddTopicEventHandler(s.Sub, s.Handler); err != nil {
+			log.Fatalf("error adding topic subscription: %v", err)
+		}
+	}
+
+	log.Printf("%s listening on :%s", agentName, port)
+	if err := svc.Start(); err != nil {
+		log.Fatal(err)
+		return err
+	}
+	return nil
+}
+
 // NewAgentServer wraps any Agent implementation as a gRPC ReportHandlerServer.
-func NewAgentServer(agent agents.Agent, agentName string, cache store.CacheStore) pb.ReportHandlerServer {
-	return &agentServer{agent: agent, agentName: agentName, cache: cache}
+func NewAgentServer(agent agents.Agent, agentName string, cache store.CacheStore, reports store.ReportStore) pb.ReportHandlerServer {
+	return &agentServer{agent: agent, agentName: agentName, cache: cache, reports: reports}
 }
 
 func (s *agentServer) Analyze(ctx context.Context, incident *pb.Incident) (*pb.Report, error) {
-
-	cacheKey := s.agentName + ":" + incident.IncidentId
-
-	if ok, cached, err := s.cache.GetReport(ctx, cacheKey); err != nil {
-		fmt.Println(fmt.Errorf("%s", err.Error()))
-	} else if ok {
-		return toPBReport(cached), nil
-	}
-
-	report, err := s.agent.Analyze(ctx, toModelIncident(incident))
+	report, err := AnalyzeAndRecord(ctx, s.agent, s.agentName, ToModelIncident(incident), s.cache, s.reports)
 	if err != nil {
 		return nil, err
 	}
-
-	if err = s.cache.AddReport(ctx, cacheKey, report); err != nil {
-		fmt.Println(fmt.Errorf("%s", err.Error()))
-	}
-
 	return toPBReport(report), nil
 }
 
-func toModelIncident(incident *pb.Incident) model.Incident {
+// AnalyzeAndRecord runs an agent's analysis with cache short-circuiting and
+// persists the result into the shared ReportStore, so every caller (gRPC
+// service invocation from orchestration, or a pub/sub handler in
+// choreography) gets both idempotency and findings persistence for free.
+func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore) (model.Report, error) {
+	cacheKey := agentName + ":" + incident.IncidentID
+
+	if ok, cached, err := cache.GetReport(ctx, cacheKey); err != nil {
+		log.Printf("cache lookup failed for %s: %v", cacheKey, err)
+	} else if ok {
+		return cached, nil
+	}
+
+	report, err := agent.Analyze(ctx, incident)
+	if err != nil {
+		return model.Report{}, err
+	}
+
+	if err := cache.AddReport(ctx, cacheKey, report); err != nil {
+		log.Printf("cache write failed for %s: %v", cacheKey, err)
+	}
+
+	if err := reports.AddReports(ctx, incident.IncidentID, agentName, report); err != nil {
+		return model.Report{}, err
+	}
+
+	return report, nil
+}
+
+func ToModelIncident(incident *pb.Incident) model.Incident {
 	alert := incident.GetAlert()
 	return model.Incident{
 		IncidentID: incident.GetIncidentId(),

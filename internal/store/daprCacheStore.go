@@ -6,6 +6,8 @@ import (
 
 	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/internal/model"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type CacheDaprStore struct {
@@ -51,6 +53,10 @@ func (cds *CacheDaprStore) AddReport(ctx context.Context, key string, report mod
 
 	err = cds.client.SaveStateWithETag(ctx, cds.storeName, key, data, etag, nil,
 		dapr.WithConcurrency(dapr.StateConcurrencyFirstWrite))
+
+	if err == nil || status.Code(err) == codes.Aborted {
+		return nil
+	}
 
 	return err
 

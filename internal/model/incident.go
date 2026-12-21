@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	pb "github.com/vartemv/triage-agents/internal/grpc"
 )
 
 type Alert struct {
@@ -50,6 +52,17 @@ type ParsedIncident struct {
 
 type Report struct {
 	Summary string `json:"summary"`
+}
+
+type FindingEvent struct {
+	Incident  Incident `json:"incident"`
+	AgentName string   `json:"agentName"`
+	Report    Report
+}
+
+type ExpectedSet struct {
+	Incident Incident `json:"incident"`
+	Set      []string
 }
 
 func ParseIncident(inc Incident) ParsedIncident {
@@ -135,4 +148,18 @@ func isRoutableExternal(ipStr string) bool {
 		return false
 	}
 	return !strings.HasPrefix(ipStr, "147.32.") // exclude local CTU lab subnet
+}
+
+func ToPBIncident(inc Incident) pb.Incident {
+	return pb.Incident{
+		IncidentId: inc.IncidentID,
+		Alert: &pb.Alert{
+			Timestamp: inc.Alert.Timestamp,
+			Rule:      inc.Alert.Rule,
+			SrcIp:     inc.Alert.SrcIP,
+			DstIp:     inc.Alert.DstIP,
+			DstPort:   inc.Alert.DstPort,
+		},
+		Telemetry: inc.Telemetry,
+	}
 }

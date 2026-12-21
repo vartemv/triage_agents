@@ -10,8 +10,8 @@ import (
 
 	"github.com/dapr/durabletask-go/workflow"
 	dapr "github.com/dapr/go-sdk/client"
+	"github.com/vartemv/triage-agents/internal/model"
 	"github.com/vartemv/triage-agents/internal/model/dataloader"
-	"github.com/vartemv/triage-agents/internal/store"
 )
 
 func main() {
@@ -46,7 +46,7 @@ func main() {
 	if len(incidents) == 0 {
 		log.Fatal("no incidents found in data/bundles/incidents")
 	}
-	input := toPBIncident(incidents[0])
+	input := model.ToPBIncident(incidents[0])
 
 	instanceID, err := wclient.ScheduleWorkflow(ctx, "OrchestrationWorkflow", workflow.WithInstanceID(input.IncidentId), workflow.WithInput(input))
 	if err != nil {
@@ -89,15 +89,6 @@ func InitRegistry() (*workflow.Registry, dapr.Client) {
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	store := store.NewDaprStore(client, "statestore", 5)
-
-	SaveFindingActivity = NewSaveFindingActivity(store)
-
-	if err := r.AddActivity(SaveFindingActivity); err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println("SaveFindingActivity registered")
 
 	return r, client
 
