@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -51,7 +53,10 @@ func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName st
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, lc.baseURL+"/chat/completions", bytes.NewReader(raw))
+	url := lc.baseURL + "/chat/completions"
+	log.Printf("[llm-client] agent=%s POST %s model=%s promptLen=%d", agentName, url, lc.model, len(prompt))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return "", err
 	}
@@ -62,22 +67,35 @@ func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName st
 
 	req.Header.Set("X-Agent-Role", agentName)
 
+	start := time.Now()
 	resp, err := lc.httpClient.Do(req)
 	if err != nil {
+		log.Printf("[llm-client] agent=%s request failed after %s: %v", agentName, time.Since(start), err)
 		return "", fmt.Errorf("llm http request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	log.Printf("[llm-client] agent=%s response status=%d took=%s", agentName, resp.StatusCode, time.Since(start))
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read llm response: %w", err)
+	}
+	log.Printf("[llm-client] agent=%s raw response body: %s", agentName, body)
 
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("llm returned HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("llm returned HTTP %d: %s", resp.StatusCode, body)
 	}
 
 	var parsed Response
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", fmt.Errorf("decode llm response: %w", err)
 	}
 	if len(parsed.Choices) == 0 {
 		return "", fmt.Errorf("empty choices from llm")
 	}
-	return parsed.Choices[0].Message.Content, nil
+	content := parsed.Choices[0].Message.Content
+	if content == "" {
+		log.Printf("[llm-client] agent=%s WARNING: LLM returned an empty message content", agentName)
+	}
+	return content, nil
 }

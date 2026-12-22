@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/vartemv/triage-agents/internal/model"
 )
@@ -37,21 +38,27 @@ type ThreatIntelReport struct {
 func (tia *ThreatIntelAgent) Analyze(ctx context.Context, incident model.Incident) (model.Report, error) {
 	select {
 	case <-ctx.Done():
+		log.Printf("[%s] Analyze incident=%s aborted: context done before starting", tia.Name, incident.IncidentID)
 		return model.Report{Summary: "Timeout"}, errors.New("context done, didn't get blocklist data")
 	default:
+		log.Printf("[%s] Analyze incident=%s input=%+v", tia.Name, incident.IncidentID, incident)
 
 		// Extract indicators from incident
 		indicators := tia.extractIndicators(incident)
+		log.Printf("[%s] incident=%s extracted indicators=%+v", tia.Name, incident.IncidentID, indicators)
 
 		// Check indicators against blocklist
 		matches := tia.checkIndicators(tia.Snapshot, indicators)
+		log.Printf("[%s] incident=%s blocklist matches=%+v", tia.Name, incident.IncidentID, matches)
 
 		// Build report
 		report := tia.buildReport(matches)
+		log.Printf("[%s] incident=%s built report=%+v", tia.Name, incident.IncidentID, report)
 
 		// Convert to JSON for the report summary
 		reportJSON, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
+			log.Printf("[%s] incident=%s failed to serialize report: %v", tia.Name, incident.IncidentID, err)
 			return model.Report{Summary: "Failed to serialize report"}, err
 		}
 

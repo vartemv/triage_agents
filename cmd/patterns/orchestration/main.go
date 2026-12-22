@@ -12,16 +12,39 @@ import (
 	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/internal/model"
 	"github.com/vartemv/triage-agents/internal/model/dataloader"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
+
+const (
+	sidecar = "localhost:50001"
+)
+
+var agentConn *grpc.ClientConn
+
+func InitAgentConn(target string) error {
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	agentConn = conn
+	return nil
+}
 
 func main() {
 
 	r, client := InitRegistry()
 	defer client.Close()
 
+	err := InitAgentConn(sidecar)
+	if err != nil {
+		log.Fatal(err)
+		return
+	}
 	wclient, err := dapr.NewWorkflowClient()
 	if err != nil {
 		log.Fatal(err)
+		return
 	}
 	fmt.Println("Worker initialized")
 
@@ -70,6 +93,7 @@ func main() {
 	fmt.Println("worker running, waiting for shutdown signal")
 	<-ctx.Done()
 	fmt.Println("workflow worker successfully shutdown")
+	agentConn.Close()
 }
 
 func InitRegistry() (*workflow.Registry, dapr.Client) {

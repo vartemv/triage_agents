@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"log"
 
 	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/internal/model"
@@ -36,6 +37,11 @@ func (cds *CacheDaprStore) getReport(ctx context.Context, key string) (bool, mod
 }
 func (cds *CacheDaprStore) GetReport(ctx context.Context, key string) (bool, model.Report, error) {
 	found, report, _, err := cds.getReport(ctx, key)
+	if err != nil {
+		log.Printf("[CacheStore] GetReport failed key=%s: %v", key, err)
+	} else {
+		log.Printf("[CacheStore] GetReport key=%s found=%v report=%+v", key, found, report)
+	}
 	return found, report, err
 }
 
@@ -43,6 +49,7 @@ func (cds *CacheDaprStore) AddReport(ctx context.Context, key string, report mod
 
 	_, _, etag, err := cds.getReport(ctx, key)
 	if err != nil {
+		log.Printf("[CacheStore] AddReport read failed key=%s: %v", key, err)
 		return err
 	}
 
@@ -51,13 +58,20 @@ func (cds *CacheDaprStore) AddReport(ctx context.Context, key string, report mod
 		return err
 	}
 
-	err = cds.client.SaveStateWithETag(ctx, cds.storeName, key, data, etag, nil,
+	err = cds.client.SaveStateWithETag(ctx, cds.storeName, key, data, etag,
+		map[string]string{"ttlInSeconds": "60"},
 		dapr.WithConcurrency(dapr.StateConcurrencyFirstWrite))
 
-	if err == nil || status.Code(err) == codes.Aborted {
+	if err == nil {
+		log.Printf("[CacheStore] AddReport committed key=%s", key)
+		return nil
+	}
+	if status.Code(err) == codes.Aborted {
+		log.Printf("[CacheStore] AddReport conflict key=%s, someone else already cached a value, ignoring", key)
 		return nil
 	}
 
+	log.Printf("[CacheStore] AddReport write failed key=%s: %v", key, err)
 	return err
 
 }

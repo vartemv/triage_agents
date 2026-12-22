@@ -36,19 +36,23 @@ func main() {
 	}
 
 	for _, incident := range incidents {
-
+		log.Printf("[choreography] publishing incident=%s to topic=%s", incident.IncidentID, pubsubIncidentTopic)
 		err := client.PublishEvent(context.Background(), pubsubComponentName, pubsubIncidentTopic, model.ToPBIncident(incident))
 		if err != nil {
+			log.Printf("[choreography] failed to publish incident=%s: %v", incident.IncidentID, err)
 			panic(err)
 		}
 
-		err = client.PublishEvent(context.Background(), pubsubComponentName, pubsubExpectedSetTopic, model.ExpectedSet{Incident: incident, Set: []string{"evidence-agent", "threatintel-agent"}})
+		expected := model.ExpectedSet{Incident: incident, Set: []string{"evidence-agent", "threatintel-agent"}}
+		log.Printf("[choreography] publishing expectedSet incident=%s set=%v to topic=%s", incident.IncidentID, expected.Set, pubsubExpectedSetTopic)
+		err = client.PublishEvent(context.Background(), pubsubComponentName, pubsubExpectedSetTopic, expected)
 		if err != nil {
+			log.Printf("[choreography] failed to publish expectedSet incident=%s: %v", incident.IncidentID, err)
 			panic(err)
 		}
 
 		fmt.Println("Published data:", incident.IncidentID)
 
-		time.Sleep(time.Second)
+		time.Sleep(10 * time.Second)
 	}
 }

@@ -88,23 +88,33 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 	cacheKey := agentName + ":" + incident.IncidentID
 
 	if ok, cached, err := cache.GetReport(ctx, cacheKey); err != nil {
-		log.Printf("cache lookup failed for %s: %v", cacheKey, err)
+		log.Printf("[%s] cache lookup failed for %s: %v", agentName, cacheKey, err)
 	} else if ok {
+		log.Printf("[%s] cache HIT for %s, report=%+v", agentName, cacheKey, cached)
 		return cached, nil
+	} else {
+		log.Printf("[%s] cache MISS for %s", agentName, cacheKey)
 	}
 
+	log.Printf("[%s] calling Analyze for incident=%s input=%+v", agentName, incident.IncidentID, incident)
 	report, err := agent.Analyze(ctx, incident)
 	if err != nil {
+		log.Printf("[%s] Analyze failed for incident=%s: %v", agentName, incident.IncidentID, err)
 		return model.Report{}, err
 	}
+	log.Printf("[%s] Analyze succeeded for incident=%s output=%+v", agentName, incident.IncidentID, report)
 
 	if err := cache.AddReport(ctx, cacheKey, report); err != nil {
-		log.Printf("cache write failed for %s: %v", cacheKey, err)
+		log.Printf("[%s] cache write failed for %s: %v", agentName, cacheKey, err)
+	} else {
+		log.Printf("[%s] cache write succeeded for %s", agentName, cacheKey)
 	}
 
 	if err := reports.AddReports(ctx, incident.IncidentID, agentName, report); err != nil {
+		log.Printf("[%s] ReportStore.AddReports failed for incident=%s: %v", agentName, incident.IncidentID, err)
 		return model.Report{}, err
 	}
+	log.Printf("[%s] ReportStore.AddReports succeeded for incident=%s", agentName, incident.IncidentID)
 
 	return report, nil
 }

@@ -28,7 +28,7 @@ func main() {
 		fmt.Println(err.Error())
 		return
 	}
-	evidenceAgent := agents.NewEvidenceAgent("evidence", pc, c)
+	evidenceAgent := agents.NewEvidenceAgent("evidence-agent", pc, c)
 	report, err := evidenceAgent.Analyze(context.Background(), incidents[0])
 	if err != nil {
 		fmt.Println(err.Error())
@@ -42,7 +42,7 @@ func main() {
 		return
 	}
 
-	threatIntel := agents.NewThreatIntelAgent("threat-intel", csv)
+	threatIntel := agents.NewThreatIntelAgent("threatintel-agent", csv)
 	report, err = threatIntel.Analyze(context.Background(), incidents[0])
 	if err != nil {
 		fmt.Println(err.Error())

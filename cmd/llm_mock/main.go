@@ -50,6 +50,7 @@ func main() {
 	mux.HandleFunc("POST /admin/config", handleSetConfig)
 	mux.HandleFunc("GET /admin/stats", handleGetStats)
 	mux.HandleFunc("POST /admin/reset", handleResetStats)
+	mux.HandleFunc("GET /admin/fixtures", handleGetFixtures)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -64,10 +65,12 @@ func main() {
 }
 
 func loadFixtures(path string) {
-	// Fallback defaults so the mock works immediately without a file
-	fixtures["default:evidence"] = `{"summary":"Periodic outbound HTTPS beacons every 60s","indicators":["198.51.100.42"]}`
-	fixtures["default:threat-intel"] = `{"matched_indicators":["198.51.100.42"],"risk":"high"}`
-	fixtures["default:critic"] = `{"decision":"malicious","confidence":0.94,"reason":"C2 beacon pattern matched blocklist"}`
+	// Fallback defaults so the mock works immediately without a file.
+	// Keys must match the agentName constants the agents actually send via
+	// X-Agent-Role (evidence-agent, threat-intel, critic-agent), not shortened names.
+	fixtures["default:evidence-agent"] = `{"summary":"Periodic outbound HTTPS beacons every 60s","indicators":["198.51.100.42"]}`
+	fixtures["default:threatintel-agent"] = `{"matched_indicators":["198.51.100.42"],"risk":"high"}`
+	fixtures["default:critic-agent"] = `{"decision":"malicious","confidence":0.94,"reason":"C2 beacon pattern matched blocklist"}`
 	fixtures["default:single"] = `{"decision":"malicious","confidence":0.91,"reason":"Periodic C2 traffic to known bad IP"}`
 
 	if path == "" {
@@ -125,7 +128,12 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	// Lookup deterministic fixture
 	content, ok := fixtures[key]
 	if !ok {
-		content = fixtures["default:"+role]
+		content, ok = fixtures["default:"+role]
+	}
+	if !ok {
+		log.Printf("[llm-mock] WARNING: no fixture for key=%q or default:%s, returning empty content", key, role)
+	} else {
+		log.Printf("[llm-mock] role=%s incident=%s resolved content=%s", role, incID, content)
 	}
 
 	okReqs.Add(1)
@@ -192,6 +200,11 @@ func handleGetStats(w http.ResponseWriter, _ *http.Request) {
 		FailedInjected: failReqs.Load(),
 		CallsByKey:     copyMap,
 	})
+}
+
+func handleGetFixtures(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(fixtures)
 }
 
 func handleResetStats(w http.ResponseWriter, _ *http.Request) {

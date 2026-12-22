@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 
 	dapr "github.com/dapr/go-sdk/client"
@@ -63,19 +62,28 @@ func main() {
 
 func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessStore, cacheStore store.CacheStore, stateStore store.ReportStore) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 	return func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
+		log.Printf("[%s] expected-set raw event bytes: %s", agentName, e.RawData)
 		var expected model.ExpectedSet
-		if err := json.Unmarshal(e.Data.([]byte), &expected); err != nil {
+		if err := e.Struct(&expected); err != nil {
+			log.Printf("[%s] failed to unmarshal expected-set event: %v", agentName, err)
 			return false, err
 		}
+		log.Printf("[%s] received expectedSet incident=%s set=%v full=%+v", agentName, expected.Incident.IncidentID, expected.Set, expected)
 
 		if nowComplete, processed, err := completeStore.SetExpected(ctx, expected.Incident.IncidentID, expected.Set); err != nil {
+			log.Printf("[%s] SetExpected failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 			return true, err
 		} else if nowComplete && !processed {
-			if _, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore); err != nil {
+			log.Printf("[%s] incident=%s now complete (triggered by expectedset), deciding", agentName, expected.Incident.IncidentID)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore)
+			if err != nil {
+				log.Printf("[%s] decision failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 				return true, err
 			}
+			log.Printf("[%s] decision=%+v incident=%s", agentName, decision, expected.Incident.IncidentID)
 			err = completeStore.MarkProcessed(ctx, expected.Incident.IncidentID)
 			if err != nil {
+				log.Printf("[%s] MarkProcessed failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 				return true, err
 			}
 		}
@@ -87,18 +95,26 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 	cacheStore store.CacheStore, stateStore store.ReportStore) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 	return func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 		var finding model.FindingEvent
-		if err := json.Unmarshal(e.Data.([]byte), &finding); err != nil {
+		if err := e.Struct(&finding); err != nil {
+			log.Printf("[%s] failed to unmarshal finding event: %v", agentName, err)
 			return false, err
 		}
+		log.Printf("[%s] received finding incident=%s from=%s report=%+v", agentName, finding.Incident.IncidentID, finding.AgentName, finding.Report)
 
 		if nowComplete, processed, err := completeStore.AddFinding(ctx, finding.Incident.IncidentID, finding.AgentName); err != nil {
+			log.Printf("[%s] AddFinding failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 			return true, err
 		} else if nowComplete && !processed {
-			if _, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore); err != nil {
+			log.Printf("[%s] incident=%s now complete (triggered by finding from %s), deciding", agentName, finding.Incident.IncidentID, finding.AgentName)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore)
+			if err != nil {
+				log.Printf("[%s] decision failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 				return true, err
 			}
+			log.Printf("[%s] decision=%+v incident=%s", agentName, decision, finding.Incident.IncidentID)
 			err = completeStore.MarkProcessed(ctx, finding.Incident.IncidentID)
 			if err != nil {
+				log.Printf("[%s] MarkProcessed failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 				return true, err
 			}
 		}

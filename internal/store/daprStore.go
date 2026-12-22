@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"time"
 
@@ -45,10 +46,12 @@ func (ds *DaprStore) GetReports(ctx context.Context, incidentID string) (map[str
 }
 
 func (ds *DaprStore) AddReports(ctx context.Context, incidentID string, agent string, report model.Report) error {
+	log.Printf("[ReportStore] AddReports incident=%s agent=%s report=%+v", incidentID, agent, report)
 
 	for attempt := range ds.maxRetries {
 		reports, etag, err := ds.getReports(ctx, incidentID)
 		if err != nil {
+			log.Printf("[ReportStore] AddReports read failed incident=%s attempt=%d: %v", incidentID, attempt, err)
 			return err
 		}
 
@@ -69,6 +72,7 @@ func (ds *DaprStore) AddReports(ctx context.Context, incidentID string, agent st
 
 		if err != nil {
 			if status.Code(err) == codes.Aborted {
+				log.Printf("[ReportStore] AddReports conflict incident=%s agent=%s attempt=%d, retrying", incidentID, agent, attempt)
 				backoff := time.Duration(1<<attempt)*10*time.Millisecond + time.Duration(rand.IntN(20))*time.Millisecond
 				select {
 				case <-ctx.Done():
@@ -77,9 +81,10 @@ func (ds *DaprStore) AddReports(ctx context.Context, incidentID string, agent st
 					continue
 				}
 			}
+			log.Printf("[ReportStore] AddReports write failed incident=%s agent=%s: %v", incidentID, agent, err)
 			return err
 		}
-		fmt.Println("Etag is ok, saving data")
+		log.Printf("[ReportStore] AddReports committed incident=%s agent=%s", incidentID, agent)
 		return nil
 	}
 	return fmt.Errorf("failed to update state after %d attempts due to concurrent modifications", ds.maxRetries)

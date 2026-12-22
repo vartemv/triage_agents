@@ -1,3 +1,28 @@
+x-dev-dashboard-common: &dev-dashboard-common
+  build:
+    context: ./dev-dashboard
+    dockerfile: Dockerfile
+  ports:
+    - "9191:9191"
+  volumes:
+    - "./dapr_components/:/components:z"
+  depends_on:
+    - placement
+  networks:
+    - triage-agents
+
+x-dev-dashboard-env-common: &dev-dashboard-env-common
+  DEVDASHBOARD_MODE: compose
+  DEVDASHBOARD_RESOURCES_PATH: /components
+  DEVDASHBOARD_STATESTORE_FILE: /components/statestore.yaml
+  DEVDASHBOARD_APP_COUNT: "4"
+  DEVDASHBOARD_APP_0_ID: evidence-agent
+  DEVDASHBOARD_APP_0_DAPR_HTTP: http://evidence-agent:3500
+  DEVDASHBOARD_APP_1_ID: threatintel-agent
+  DEVDASHBOARD_APP_1_DAPR_HTTP: http://threatintel-agent:3500
+  DEVDASHBOARD_APP_2_ID: critic-agent
+  DEVDASHBOARD_APP_2_DAPR_HTTP: http://critic-agent:3500
+
 services:
   ############################
   # Redis - state store + pub/sub broker
@@ -48,6 +73,7 @@ services:
   # Orhestration workflow + Dapr sidecar
   ############################
   orchestration:
+    profiles: ["orchestration"]
     build:
       context: .
       dockerfile: cmd/patterns/orchestration/Dockerfile
@@ -56,9 +82,13 @@ services:
     depends_on:
       - redis
       - placement
+      - evidence-agent
+      - threatintel-agent
+      - critic-agent
     networks:
       - triage-agents
   orchestation-agent-dapr:
+    profiles: ["orchestration"]
     image: "daprio/daprd:edge"
     command: ["./daprd",
      "-app-id", "orchestration",
@@ -70,11 +100,47 @@ services:
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:
-      - orchestration
+      - redis
+      - placement
       - evidence-agent
       - threatintel-agent
       - critic-agent
+      - critic-agent-dapr
     network_mode: "service:orchestration"
+
+  ############################
+  # Choreography + Dapr sidecar
+  ############################
+  choreography:
+    profiles: ["choreography"]
+    build:
+      context: .
+      dockerfile: cmd/patterns/choreography/Dockerfile
+    volumes:
+      - "./data/bundles/incidents/:/app/data/bundles/incidents:ro,z"
+    depends_on:
+      - redis
+      - placement
+      - evidence-agent
+      - threatintel-agent
+      - critic-agent
+    networks:
+      - triage-agents
+  choreography-dapr:
+    profiles: ["choreography"]
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "choreography",
+     "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - choreography
+    network_mode: "service:choreography"
 
   ############################
   # Evidence agent + Dapr sidecar
@@ -176,31 +242,21 @@ services:
   ############################
   # Diagrid dev-dashboard
   ############################
-  dev-dashboard:
-    build:
-      context: ./dev-dashboard
-      dockerfile: Dockerfile
-    ports:
-      - "9191:9191"
-    volumes:
-      - "./dapr_components/:/components:z"
+  dev-dashboard-orchestration:
+    <<: *dev-dashboard-common
+    profiles: ["orchestration"]
     environment:
-      DEVDASHBOARD_MODE: compose
-      DEVDASHBOARD_RESOURCES_PATH: /components
-      DEVDASHBOARD_STATESTORE_FILE: /components/statestore.yaml
-      DEVDASHBOARD_APP_COUNT: "4"
-      DEVDASHBOARD_APP_0_ID: evidence-agent
-      DEVDASHBOARD_APP_0_DAPR_HTTP: http://evidence-agent:3500
-      DEVDASHBOARD_APP_1_ID: threatintel-agent
-      DEVDASHBOARD_APP_1_DAPR_HTTP: http://threatintel-agent:3500
-      DEVDASHBOARD_APP_2_ID: critic-agent
-      DEVDASHBOARD_APP_2_DAPR_HTTP: http://critic-agent:3500
+      <<: *dev-dashboard-env-common
       DEVDASHBOARD_APP_3_ID: orchestration
       DEVDASHBOARD_APP_3_DAPR_HTTP: http://orchestration:3500
-    depends_on:
-      - placement
-    networks:
-      - triage-agents
+
+  dev-dashboard-choreography:
+    <<: *dev-dashboard-common
+    profiles: ["choreography"]
+    environment:
+      <<: *dev-dashboard-env-common
+      DEVDASHBOARD_APP_3_ID: choreography
+      DEVDASHBOARD_APP_3_DAPR_HTTP: http://choreography:3500
 
 networks:
   triage-agents:

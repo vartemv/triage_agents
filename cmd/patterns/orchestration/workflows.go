@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
+	"log"
 
 	"github.com/dapr/durabletask-go/workflow"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/model"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -22,6 +21,7 @@ func OrchestrationWorkflow(ctx *workflow.WorkflowContext) (any, error) {
 	if err := ctx.GetInput(&input); err != nil {
 		return nil, err
 	}
+	log.Printf("[orchestration] workflow started incident=%s", input.IncidentId)
 
 	agentNames := []string{"evidence-agent", "threatintel-agent"}
 	tasks := make([]workflow.Task, len(agentNames))
@@ -37,27 +37,25 @@ func OrchestrationWorkflow(ctx *workflow.WorkflowContext) (any, error) {
 	// separate save step needed here.
 	for i, task := range tasks {
 		if err := task.Await(&reports[i]); err != nil {
+			log.Printf("[orchestration] incident=%s agent=%s activity failed: %v", input.IncidentId, agentNames[i], err)
 			return nil, err
 		}
+		log.Printf("[orchestration] incident=%s agent=%s report=%+v", input.IncidentId, agentNames[i], reports[i])
 	}
 
 	var criticOutput model.Report
 	if err := ctx.CallActivity(AgentActivity, workflow.WithActivityInput(AgentInput{AgentName: "critic-agent", Incident: &input})).Await(&criticOutput); err != nil {
+		log.Printf("[orchestration] incident=%s critic activity failed: %v", input.IncidentId, err)
 		return nil, err
 	}
 
+	log.Printf("[orchestration] workflow completed incident=%s decision=%+v", input.IncidentId, criticOutput)
 	return criticOutput, nil
 }
 
 func invokeAgent(ctx context.Context, appID string, incident *pb.Incident) (*pb.Report, error) {
-	conn, err := grpc.NewClient("localhost:50001", grpc.WithTransportCredentials(insecure.NewCredentials()))
 
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-
-	client := pb.NewReportHandlerClient(conn)
+	client := pb.NewReportHandlerClient(agentConn)
 
 	outCtx := metadata.AppendToOutgoingContext(ctx, "dapr-app-id", appID)
 
@@ -65,12 +63,15 @@ func invokeAgent(ctx context.Context, appID string, incident *pb.Incident) (*pb.
 }
 
 func getReport(ctx workflow.ActivityContext, input AgentInput) (*pb.Report, error) {
+	log.Printf("[orchestration] activity invoking agent=%s incident=%s", input.AgentName, input.Incident.IncidentId)
 
-	report, err := invokeAgent(context.Background(), input.AgentName, input.Incident)
+	report, err := invokeAgent(ctx.Context(), input.AgentName, input.Incident)
 
 	if err != nil {
+		log.Printf("[orchestration] activity agent=%s incident=%s failed: %v", input.AgentName, input.Incident.IncidentId, err)
 		return nil, err
 	}
+	log.Printf("[orchestration] activity agent=%s incident=%s report=%+v", input.AgentName, input.Incident.IncidentId, report)
 
 	return report, nil
 }
@@ -82,4 +83,3 @@ func AgentActivity(ctx workflow.ActivityContext) (any, error) {
 	}
 	return getReport(ctx, input)
 }
-

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 
 	dapr "github.com/dapr/go-sdk/client"
 	"google.golang.org/grpc/codes"
@@ -49,10 +50,11 @@ func isComplete(s CompletenessRecord) bool {
 	return true
 }
 
-func (cds *DaprCompletenessStore) updateCAS(ctx context.Context, incidentID string, mutate func(*CompletenessRecord)) (nowComplete, processed bool, err error) {
+func (cds *DaprCompletenessStore) updateCAS(ctx context.Context, op, incidentID string, mutate func(*CompletenessRecord)) (nowComplete, processed bool, err error) {
 	for attempt := 0; attempt < cds.maxRetries; attempt++ {
 		record, etag, err := cds.getRecord(ctx, incidentID)
 		if err != nil {
+			log.Printf("[CompletenessStore] %s read failed incident=%s attempt=%d: %v", op, incidentID, attempt, err)
 			return false, false, err
 		}
 
@@ -71,30 +73,37 @@ func (cds *DaprCompletenessStore) updateCAS(ctx context.Context, incidentID stri
 			map[string]string{"ttlInSeconds": "600"},
 			dapr.WithConcurrency(dapr.StateConcurrencyFirstWrite))
 		if err == nil {
+			log.Printf("[CompletenessStore] %s committed incident=%s nowComplete=%v alreadyProcessed=%v record=%+v",
+				op, incidentID, nowComplete, record.Processed, record)
 			return nowComplete, record.Processed, nil
 		}
 		if status.Code(err) != codes.Aborted {
+			log.Printf("[CompletenessStore] %s write failed incident=%s: %v", op, incidentID, err)
 			return false, false, err
 		}
+		log.Printf("[CompletenessStore] %s conflict incident=%s attempt=%d, retrying", op, incidentID, attempt)
 	}
 	return false, false, fmt.Errorf("failed to update completeness record %q after %d attempts", incidentID, cds.maxRetries)
 }
 
 func (cds *DaprCompletenessStore) MarkProcessed(ctx context.Context, incidentID string) error {
-	_, _, err := cds.updateCAS(ctx, incidentID, func(r *CompletenessRecord) {
+	log.Printf("[CompletenessStore] MarkProcessed incident=%s", incidentID)
+	_, _, err := cds.updateCAS(ctx, "MarkProcessed", incidentID, func(r *CompletenessRecord) {
 		r.Processed = true
 	})
 	return err
 }
 
 func (cds *DaprCompletenessStore) AddFinding(ctx context.Context, incidentID, agentName string) (wasComplete, processed bool, err error) {
-	return cds.updateCAS(ctx, incidentID, func(r *CompletenessRecord) {
+	log.Printf("[CompletenessStore] AddFinding incident=%s agent=%s", incidentID, agentName)
+	return cds.updateCAS(ctx, "AddFinding", incidentID, func(r *CompletenessRecord) {
 		r.Findings[agentName] = true
 	})
 }
 
 func (cds *DaprCompletenessStore) SetExpected(ctx context.Context, incidentID string, expectedSet []string) (wasComplete, processed bool, err error) {
-	return cds.updateCAS(ctx, incidentID, func(r *CompletenessRecord) {
+	log.Printf("[CompletenessStore] SetExpected incident=%s expectedSet=%v", incidentID, expectedSet)
+	return cds.updateCAS(ctx, "SetExpected", incidentID, func(r *CompletenessRecord) {
 		r.ExpectedSet = expectedSet
 	})
 }

@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
-	"time"
 
 	dapr "github.com/dapr/go-sdk/client"
 	"github.com/dapr/go-sdk/service/common"
@@ -23,7 +21,7 @@ const (
 	pubsubComponentName = "incidentspubsub"
 	pubsubIncidentTopic = "incidents"
 	pubsubFindingsTopic = "findings"
-	agentName           = "threat-intel"
+	agentName           = "threatintel-agent"
 )
 
 func main() {
@@ -59,14 +57,17 @@ func main() {
 func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string, cacheStore store.CacheStore, reportStore store.ReportStore) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 	return func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 		var incident pb.Incident
-		if err := json.Unmarshal(e.Data.([]byte), &incident); err != nil {
+		if err := e.Struct(&incident); err != nil {
+			log.Printf("[%s] failed to unmarshal incident event: %v", agentName, err)
 			return false, err
 		}
+		log.Printf("[%s] received incident=%s", agentName, incident.IncidentId)
 
 		incidentModel := agents.ToModelIncident(&incident)
 
 		report, err := agents.AnalyzeAndRecord(ctx, agent, agentName, incidentModel, cacheStore, reportStore)
 		if err != nil {
+			log.Printf("[%s] AnalyzeAndRecord failed incident=%s: %v", agentName, incident.IncidentId, err)
 			return true, err
 		}
 
@@ -78,12 +79,13 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 
 		err = dClient.PublishEvent(context.Background(), pubsubComponentName, pubsubFindingsTopic, finding)
 		if err != nil {
+			log.Printf("[%s] failed to publish finding incident=%s: %v", agentName, incident.IncidentId, err)
 			return true, err
 		}
 
-		fmt.Println("Published data from threat-intel:", incident.IncidentId)
+		fmt.Println("Published data from threatintel-agent:", incident.IncidentId)
+		log.Printf("[%s] published finding incident=%s report=%+v", agentName, incident.IncidentId, report)
 
-		time.Sleep(time.Second)
 		return false, nil
 	}
 

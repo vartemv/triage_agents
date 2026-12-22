@@ -19,11 +19,23 @@
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
     th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid #334155; }
     #status { font-size: 0.8rem; color: #4ade80; margin-left: 0.5rem; }
+    .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .tab-btn { padding: 0.5rem 1rem; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #94a3b8; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: #3b82f6; color: white; border-color: #3b82f6; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    code { word-break: break-all; }
   </style>
 </head>
 <body>
   <h1>Mock LLM — Fault Injection & Telemetry</h1>
 
+  <div class="tabs">
+    <button class="tab-btn active" onclick="showTab('control', this)">Control Panel</button>
+    <button class="tab-btn" onclick="showTab('answers', this)">Agent Answers</button>
+  </div>
+
+  <div id="tab-control" class="tab-pane active">
   <div class="grid">
     <div class="card">
       <strong>Fault & Latency Parameters</strong>
@@ -69,8 +81,43 @@
       <button class="btn-danger" onclick="resetStats()">Reset Counters</button>
     </div>
   </div>
+  </div>
+
+  <div id="tab-answers" class="tab-pane">
+    <div class="card">
+      <strong>Canned Answers by Agent Role</strong>
+      <p style="color:#94a3b8; font-size:0.85rem;">
+        These are the fixture lookup keys (<code>incidentID:role</code> falling back to
+        <code>default:role</code>) and the exact JSON content each role's LLM call will
+        receive. The <code>role</code> here must match the agent's own name header
+        (<code>X-Agent-Role</code>) exactly, or the lookup silently falls through to an
+        empty answer.
+      </p>
+      <table>
+        <thead><tr><th>Fixture Key</th><th>Answer</th></tr></thead>
+        <tbody id="fixtures"></tbody>
+      </table>
+    </div>
+  </div>
 
   <script>
+    function showTab(name, btn) {
+      document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      btn.classList.add('active');
+      if (name === 'answers') refreshFixtures();
+    }
+
+    async function refreshFixtures() {
+      const res = await fetch('/admin/fixtures');
+      const data = await res.json();
+      const tbody = document.getElementById('fixtures');
+      const entries = Object.entries(data || {}).sort();
+      tbody.innerHTML = entries.length
+        ? entries.map(([k, v]) => `<tr><td>${k}</td><td><code>${v}</code></td></tr>`).join('')
+        : '<tr><td colspan="2" style="color:#64748b">No fixtures loaded</td></tr>';
+    }
     async function applyConfig() {
       const payload = {
         latency_ms: Number(document.getElementById('latency_ms').value),
