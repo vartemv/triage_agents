@@ -22,7 +22,7 @@ func (m *InMemoryStore) GetReports(ctx context.Context, incidentID string) (map[
 	return m.memory[incidentID], nil
 }
 
-func (m *InMemoryStore) AddReports(ctx context.Context, incidentID string, agent string, report model.Report) error {
+func (m *InMemoryStore) AddReport(ctx context.Context, incidentID string, agent string, report model.Report) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.memory[incidentID] == nil {

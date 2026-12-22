@@ -6,10 +6,12 @@ import (
 	"log"
 	"net"
 	"os"
+	"time"
 
 	dapr "github.com/dapr/go-sdk/client"
 	"github.com/dapr/go-sdk/service/common"
 	daprdgrpc "github.com/dapr/go-sdk/service/grpc"
+	"github.com/google/uuid"
 	"github.com/vartemv/triage-agents/internal/agents"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/model"
@@ -22,6 +24,7 @@ type agentServer struct {
 	agentName string
 	cache     store.CacheStore
 	reports   store.ReportStore
+	dClient   dapr.Client
 	pb.UnimplementedReportHandlerServer
 }
 
@@ -34,7 +37,7 @@ type Subscription struct {
 }
 
 func RegisterAgentServer(agent agents.Agent, agentName string, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client, subs ...Subscription) error {
-	server := NewAgentServer(agent, agentName, cache, reports)
+	server := NewAgentServer(agent, agentName, cache, reports, dClient)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -68,34 +71,32 @@ func RegisterAgentServer(agent agents.Agent, agentName string, cache store.Cache
 }
 
 // NewAgentServer wraps any Agent implementation as a gRPC ReportHandlerServer.
-func NewAgentServer(agent agents.Agent, agentName string, cache store.CacheStore, reports store.ReportStore) pb.ReportHandlerServer {
-	return &agentServer{agent: agent, agentName: agentName, cache: cache, reports: reports}
+func NewAgentServer(agent agents.Agent, agentName string, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client) pb.ReportHandlerServer {
+	return &agentServer{agent: agent, agentName: agentName, cache: cache, reports: reports, dClient: dClient}
 }
 
 func (s *agentServer) Analyze(ctx context.Context, incident *pb.Incident) (*pb.Report, error) {
-	report, err := AnalyzeAndRecord(ctx, s.agent, s.agentName, ToModelIncident(incident), s.cache, s.reports)
+	report, err := AnalyzeAndRecord(ctx, s.agent, s.agentName, ToModelIncident(incident), s.cache, s.reports, s.dClient)
 	if err != nil {
 		return nil, err
 	}
 	return toPBReport(report), nil
 }
 
-// AnalyzeAndRecord runs an agent's analysis with cache short-circuiting and
-// persists the result into the shared ReportStore, so every caller (gRPC
-// service invocation from orchestration, or a pub/sub handler in
-// choreography) gets both idempotency and findings persistence for free.
-func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore) (model.Report, error) {
-	cacheKey := agentName + ":" + incident.IncidentID
-
-	if ok, cached, err := cache.GetReport(ctx, cacheKey); err != nil {
-		log.Printf("[%s] cache lookup failed for %s: %v", agentName, cacheKey, err)
+func PollCache(ctx context.Context, cache store.CacheStore, key string, agentName string) (model.Report, bool) {
+	if ok, cached, err := cache.GetReport(ctx, key); err != nil {
+		log.Printf("[%s] cache lookup failed for %s: %v", agentName, key, err)
+		return model.Report{}, false
 	} else if ok {
-		log.Printf("[%s] cache HIT for %s, report=%+v", agentName, cacheKey, cached)
-		return cached, nil
+		log.Printf("[%s] cache HIT for %s, report=%+v", agentName, key, cached)
+		return cached, true
 	} else {
-		log.Printf("[%s] cache MISS for %s", agentName, cacheKey)
+		log.Printf("[%s] cache MISS for %s", agentName, key)
+		return model.Report{}, false
 	}
+}
 
+func analyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore, key string) (model.Report, error) {
 	log.Printf("[%s] calling Analyze for incident=%s input=%+v", agentName, incident.IncidentID, incident)
 	report, err := agent.Analyze(ctx, incident)
 	if err != nil {
@@ -104,19 +105,74 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 	}
 	log.Printf("[%s] Analyze succeeded for incident=%s output=%+v", agentName, incident.IncidentID, report)
 
-	if err := cache.AddReport(ctx, cacheKey, report); err != nil {
-		log.Printf("[%s] cache write failed for %s: %v", agentName, cacheKey, err)
-	} else {
-		log.Printf("[%s] cache write succeeded for %s", agentName, cacheKey)
-	}
-
-	if err := reports.AddReports(ctx, incident.IncidentID, agentName, report); err != nil {
+	if err := reports.AddReport(ctx, incident.IncidentID, agentName, report); err != nil {
 		log.Printf("[%s] ReportStore.AddReports failed for incident=%s: %v", agentName, incident.IncidentID, err)
 		return model.Report{}, err
 	}
+
+	if err := cache.AddReport(ctx, key, report); err != nil {
+		log.Printf("[%s] cache write failed for %s: %v", agentName, key, err)
+	} else {
+		log.Printf("[%s] cache write succeeded for %s", agentName, key)
+	}
+
 	log.Printf("[%s] ReportStore.AddReports succeeded for incident=%s", agentName, incident.IncidentID)
 
 	return report, nil
+}
+
+// AnalyzeAndRecord runs an agent's analysis with cache short-circuiting and
+// persists the result into the shared ReportStore, so every caller (gRPC
+// service invocation from orchestration, or a pub/sub handler in
+// choreography) gets both idempotency and findings persistence for free.
+func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client) (model.Report, error) {
+
+	lockOwner := uuid.NewString()
+	key := agentName + ":" + incident.IncidentID
+
+	lockReq := &dapr.LockRequest{
+		ResourceID:      key,       // the key
+		LockOwner:       lockOwner, // unique per process/call, needed to safely unlock
+		ExpiryInSeconds: 30,        // the TTL
+	}
+
+	resp, err := dClient.TryLockAlpha1(ctx, "redislock", lockReq)
+
+	if err != nil {
+		log.Printf("[%s] lock acquisition failed, still proceding with the LLM call %s: %v", agentName, key, err)
+		resp = &dapr.LockResponse{Success: true}
+	}
+
+	if resp.Success {
+
+		cached, found := PollCache(ctx, cache, key, agentName)
+
+		if found {
+			return cached, nil
+		}
+
+		report, err := analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
+		resp, unlockeErr := dClient.UnlockAlpha1(ctx, "redislock", &dapr.UnlockRequest{ResourceID: key, LockOwner: lockOwner})
+		if unlockeErr != nil {
+			log.Printf("[%s] unlock failed %v", agentName, unlockeErr)
+		} else {
+			log.Printf("[%s] unlock succeded, status %d", agentName, resp.StatusCode)
+		}
+		return report, err
+	} else {
+		for range 3 {
+			cached, found := PollCache(ctx, cache, key, agentName)
+
+			if found {
+				return cached, nil
+			}
+			time.Sleep(5 * time.Second)
+		}
+
+		log.Printf("[%s] Assuming revious owner died, calling LLM for incident =%s", agentName, incident.IncidentID)
+
+		return analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
+	}
 }
 
 func ToModelIncident(incident *pb.Incident) model.Incident {

@@ -45,7 +45,7 @@ func (ds *DaprStore) GetReports(ctx context.Context, incidentID string) (map[str
 	return reports, err
 }
 
-func (ds *DaprStore) AddReports(ctx context.Context, incidentID string, agent string, report model.Report) error {
+func (ds *DaprStore) AddReport(ctx context.Context, incidentID string, agent string, report model.Report) error {
 	log.Printf("[ReportStore] AddReports incident=%s agent=%s report=%+v", incidentID, agent, report)
 
 	for attempt := range ds.maxRetries {

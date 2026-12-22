@@ -52,7 +52,7 @@ func main() {
 
 	err = agents.RegisterAgentServer(criticAgent, agentName, cacheStore, reportStore, dClient,
 		agents.Subscription{Sub: findingsSub, Handler: NewIncidentHandler(criticAgent, dClient, agentName, completeStore, cacheStore, reportStore)},
-		agents.Subscription{Sub: expectedSetSub, Handler: NewExpectedSetHandler(criticAgent, completeStore, cacheStore, reportStore)},
+		agents.Subscription{Sub: expectedSetSub, Handler: NewExpectedSetHandler(criticAgent, completeStore, cacheStore, reportStore, dClient)},
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -60,7 +60,7 @@ func main() {
 	}
 }
 
-func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessStore, cacheStore store.CacheStore, stateStore store.ReportStore) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
+func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessStore, cacheStore store.CacheStore, stateStore store.ReportStore, dClient dapr.Client) func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 	return func(ctx context.Context, e *common.TopicEvent) (retry bool, err error) {
 		log.Printf("[%s] expected-set raw event bytes: %s", agentName, e.RawData)
 		var expected model.ExpectedSet
@@ -75,7 +75,7 @@ func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessSto
 			return true, err
 		} else if nowComplete && !processed {
 			log.Printf("[%s] incident=%s now complete (triggered by expectedset), deciding", agentName, expected.Incident.IncidentID)
-			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore, dClient)
 			if err != nil {
 				log.Printf("[%s] decision failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 				return true, err
@@ -106,7 +106,7 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 			return true, err
 		} else if nowComplete && !processed {
 			log.Printf("[%s] incident=%s now complete (triggered by finding from %s), deciding", agentName, finding.Incident.IncidentID, finding.AgentName)
-			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore, dClient)
 			if err != nil {
 				log.Printf("[%s] decision failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 				return true, err

@@ -65,7 +65,7 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 
 		incidentModel := agents.ToModelIncident(&incident)
 
-		report, err := agents.AnalyzeAndRecord(ctx, agent, agentName, incidentModel, cacheStore, reportStore)
+		report, err := agents.AnalyzeAndRecord(ctx, agent, agentName, incidentModel, cacheStore, reportStore, dClient)
 		if err != nil {
 			log.Printf("[%s] AnalyzeAndRecord failed incident=%s: %v", agentName, incident.IncidentId, err)
 			return true, err
