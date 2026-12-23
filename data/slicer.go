@@ -19,7 +19,7 @@ func isExternalIP(s string) bool {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("Usage: go run slcier.go <path/to/capture.binetflow>")
+		fmt.Println("Usage: go run slicer.go <path/to/capture.binetflow>")
 		os.Exit(1)
 	}
 
@@ -44,7 +44,7 @@ func main() {
 	}
 
 	for i, row := range rows {
-		if i == 0 || len(row) < 14 {
+		if i == 0 {
 			continue
 		}
 		proto := strings.ToLower(strings.TrimSpace(row[2]))

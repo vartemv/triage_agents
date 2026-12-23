@@ -75,7 +75,7 @@ func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessSto
 			return true, err
 		} else if nowComplete && !processed {
 			log.Printf("[%s] incident=%s now complete (triggered by expectedset), deciding", agentName, expected.Incident.IncidentID)
-			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore, dClient)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, expected.Incident, cacheStore, stateStore, dClient, expected.Set)
 			if err != nil {
 				log.Printf("[%s] decision failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 				return true, err
@@ -86,6 +86,8 @@ func NewExpectedSetHandler(agent spec.Agent, completeStore store.CompletenessSto
 				log.Printf("[%s] MarkProcessed failed incident=%s: %v", agentName, expected.Incident.IncidentID, err)
 				return true, err
 			}
+		} else {
+			agents.PublishAuditInput(ctx, dClient, agentName, expected.Incident, expected.Set)
 		}
 		return false, nil
 	}
@@ -101,12 +103,12 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 		}
 		log.Printf("[%s] received finding incident=%s from=%s report=%+v", agentName, finding.Incident.IncidentID, finding.AgentName, finding.Report)
 
-		if nowComplete, processed, err := completeStore.AddFinding(ctx, finding.Incident.IncidentID, finding.AgentName); err != nil {
+		if nowComplete, processed, expectedSet, err := completeStore.AddFinding(ctx, finding.Incident.IncidentID, finding.AgentName); err != nil {
 			log.Printf("[%s] AddFinding failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 			return true, err
 		} else if nowComplete && !processed {
 			log.Printf("[%s] incident=%s now complete (triggered by finding from %s), deciding", agentName, finding.Incident.IncidentID, finding.AgentName)
-			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore, dClient)
+			decision, err := agents.AnalyzeAndRecord(ctx, agent, agentName, finding.Incident, cacheStore, stateStore, dClient, expectedSet)
 			if err != nil {
 				log.Printf("[%s] decision failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 				return true, err
@@ -117,6 +119,8 @@ func NewIncidentHandler(agent spec.Agent, dClient dapr.Client, agentName string,
 				log.Printf("[%s] MarkProcessed failed incident=%s: %v", agentName, finding.Incident.IncidentID, err)
 				return true, err
 			}
+		} else {
+			agents.PublishAuditInput(ctx, dClient, agentName, finding.Incident, expectedSet)
 		}
 		return false, nil
 	}

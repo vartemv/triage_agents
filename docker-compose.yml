@@ -14,7 +14,7 @@ x-dev-dashboard-common: &dev-dashboard-common
 x-dev-dashboard-env-common: &dev-dashboard-env-common
   DEVDASHBOARD_MODE: compose
   DEVDASHBOARD_RESOURCES_PATH: /components
-  DEVDASHBOARD_STATESTORE_FILE: /components/statestore.yaml
+  DEVDASHBOARD_STATESTORE_FILE: /components/stateStore.yaml
   DEVDASHBOARD_APP_COUNT: "4"
   DEVDASHBOARD_APP_0_ID: evidence-agent
   DEVDASHBOARD_APP_0_DAPR_HTTP: http://evidence-agent:3500

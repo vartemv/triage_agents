@@ -65,6 +65,24 @@ type ExpectedSet struct {
 	Set      []string
 }
 
+// AuditInputEvent and AuditOutputEvent are separate append-only audit-trail
+// entries for one agent invocation - published to a dedicated pub/sub topic,
+// which Dapr's Redis pub/sub backs with a Redis Stream (XAdd): an immutable,
+// ordered log that persists whether or not anything ever subscribes to it.
+type AuditInputEvent struct {
+	AgentName   string    `json:"agent_name"`
+	Incident    Incident  `json:"incident"`
+	ExpectedSet []string  `json:"expected_set,omitempty"`
+	Timestamp   time.Time `json:"timestamp"`
+}
+
+type AuditOutputEvent struct {
+	AgentName  string    `json:"agent_name"`
+	IncidentID string    `json:"incident_id"`
+	Report     Report    `json:"report"`
+	Timestamp  time.Time `json:"timestamp"`
+}
+
 func ParseIncident(inc Incident) ParsedIncident {
 	res := ParsedIncident{
 		StateCounts: make(map[string]int),

@@ -20,6 +20,12 @@ type PromptCreator struct {
 func NewPromptCreator() (*PromptCreator, error) {
 	funcs := template.FuncMap{
 		"join": strings.Join,
+		"min": func(a, b int) int {
+			if a < b {
+				return a
+			}
+			return b
+		},
 		"toJSON": func(v any) string {
 			b, err := json.MarshalIndent(v, "", "  ")
 			if err != nil {

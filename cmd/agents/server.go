@@ -19,6 +19,11 @@ import (
 	"google.golang.org/grpc"
 )
 
+const (
+	auditPubsubComponentName = "incidentspubsub"
+	auditLogTopic            = "auditlog"
+)
+
 type agentServer struct {
 	agent     agents.Agent
 	agentName string
@@ -76,11 +81,40 @@ func NewAgentServer(agent agents.Agent, agentName string, cache store.CacheStore
 }
 
 func (s *agentServer) Analyze(ctx context.Context, incident *pb.Incident) (*pb.Report, error) {
-	report, err := AnalyzeAndRecord(ctx, s.agent, s.agentName, ToModelIncident(incident), s.cache, s.reports, s.dClient)
+	report, err := AnalyzeAndRecord(ctx, s.agent, s.agentName, ToModelIncident(incident), s.cache, s.reports, s.dClient, nil)
 	if err != nil {
 		return nil, err
 	}
 	return toPBReport(report), nil
+}
+
+// publishAuditInput and publishAuditOutput each append one entry to the
+// append-only audit log (see AuditInputEvent/AuditOutputEvent), as two
+// separate pub/sub events rather than a single combined record, so the
+// moment an agent started on an incident and the moment it produced a
+// result show up as distinct entries in the log.
+func PublishAuditInput(ctx context.Context, dClient dapr.Client, agentName string, incident model.Incident, expectedSet []string) {
+	event := model.AuditInputEvent{
+		AgentName:   agentName,
+		Incident:    incident,
+		ExpectedSet: expectedSet,
+		Timestamp:   time.Now(),
+	}
+	if err := dClient.PublishEvent(ctx, auditPubsubComponentName, auditLogTopic, event); err != nil {
+		log.Printf("[%s] audit log (input) publish failed incident=%s: %v", agentName, incident.IncidentID, err)
+	}
+}
+
+func PublishAuditOutput(ctx context.Context, dClient dapr.Client, agentName string, incidentID string, report model.Report) {
+	event := model.AuditOutputEvent{
+		AgentName:  agentName,
+		IncidentID: incidentID,
+		Report:     report,
+		Timestamp:  time.Now(),
+	}
+	if err := dClient.PublishEvent(ctx, auditPubsubComponentName, auditLogTopic, event); err != nil {
+		log.Printf("[%s] audit log (output) publish failed incident=%s: %v", agentName, incidentID, err)
+	}
 }
 
 func PollCache(ctx context.Context, cache store.CacheStore, key string, agentName string) (model.Report, bool) {
@@ -121,11 +155,19 @@ func analyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 	return report, nil
 }
 
+func returnWithLog(ctx context.Context, dClient dapr.Client, agentName string, incident model.Incident, report model.Report, err error) (model.Report, error) {
+	PublishAuditOutput(ctx, dClient, agentName, incident.IncidentID, report)
+	return report, err
+}
+
 // AnalyzeAndRecord runs an agent's analysis with cache short-circuiting and
 // persists the result into the shared ReportStore, so every caller (gRPC
 // service invocation from orchestration, or a pub/sub handler in
 // choreography) gets both idempotency and findings persistence for free.
-func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client) (model.Report, error) {
+func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string, incident model.Incident, cache store.CacheStore, reports store.ReportStore, dClient dapr.Client, expectedSet []string) (model.Report, error) {
+
+	log.Printf("[%s] Checking expected set :  %s", agentName, expectedSet)
+	PublishAuditInput(ctx, dClient, agentName, incident, expectedSet)
 
 	lockOwner := uuid.NewString()
 	key := agentName + ":" + incident.IncidentID
@@ -136,7 +178,7 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 		ExpiryInSeconds: 30,        // the TTL
 	}
 
-	resp, err := dClient.TryLockAlpha1(ctx, "redislock", lockReq)
+	resp, err := dClient.TryLockAlpha1(ctx, "lockstore", lockReq)
 
 	if err != nil {
 		log.Printf("[%s] lock acquisition failed, still proceding with the LLM call %s: %v", agentName, key, err)
@@ -148,30 +190,31 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 		cached, found := PollCache(ctx, cache, key, agentName)
 
 		if found {
-			return cached, nil
+			return returnWithLog(ctx, dClient, agentName, incident, cached, nil)
 		}
 
 		report, err := analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
-		resp, unlockeErr := dClient.UnlockAlpha1(ctx, "redislock", &dapr.UnlockRequest{ResourceID: key, LockOwner: lockOwner})
+		resp, unlockeErr := dClient.UnlockAlpha1(ctx, "lockstore", &dapr.UnlockRequest{ResourceID: key, LockOwner: lockOwner})
 		if unlockeErr != nil {
 			log.Printf("[%s] unlock failed %v", agentName, unlockeErr)
 		} else {
 			log.Printf("[%s] unlock succeded, status %d", agentName, resp.StatusCode)
 		}
-		return report, err
+		return returnWithLog(ctx, dClient, agentName, incident, report, err)
 	} else {
 		for range 3 {
 			cached, found := PollCache(ctx, cache, key, agentName)
 
 			if found {
-				return cached, nil
+				return returnWithLog(ctx, dClient, agentName, incident, cached, nil)
 			}
 			time.Sleep(5 * time.Second)
 		}
 
 		log.Printf("[%s] Assuming revious owner died, calling LLM for incident =%s", agentName, incident.IncidentID)
 
-		return analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
+		report, err := analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
+		return returnWithLog(ctx, dClient, agentName, incident, report, err)
 	}
 }
 

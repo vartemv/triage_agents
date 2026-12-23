@@ -1,0 +1,31 @@
+Analyze incident {{.Incident.IncidentID}} end-to-end and produce the final triage decision.
+
+Alert Trigger:
+- Timestamp: {{.Incident.Alert.Timestamp}}
+- Rule: {{.Incident.Alert.Rule}}
+- Source IP: {{.Incident.Alert.SrcIP}} -> Destination: {{.Incident.Alert.DstIP}}:{{.Incident.Alert.DstPort}}
+
+Deterministic Flow Metrics:
+- Total Flows: {{.TotalFlows}}
+- Failed Probes (S_, S_RA, INT): {{.FailedProbes}}
+- Established Flows: {{.EstablishedFlows}}
+- Unique Destination IPs: {{.UniqueDstIPs}}
+- Unique Destination Ports: {{.UniqueDstPorts}}
+- Max Flow Duration: {{.MaxDurationSec}}s
+- Mean Inter-Arrival Time: {{.MeanInterArrivalSec}}s
+- DNS Context Present: {{.HasDNSContext}}
+- Unique External IPs ({{len .ExternalIPs}}): {{range .ExternalIPs}}{{.}} {{end}}
+- Observed Ports: {{range .ObservedPorts}}{{.}} {{end}}
+- State Counts: {{range $state, $count := .StateCounts}}{{$state}}={{$count}} {{end}}
+
+Threat Intelligence (blocklist check):
+{{.ThreatIntel}}
+
+Telemetry Sample (first 10 rows):
+{{- range $i, $line := slice .Incident.Telemetry 0 (min (len .Incident.Telemetry) 10)}}
+{{$i}}: {{$line}}
+{{- end}}
+
+Weigh the threat intelligence against the deterministic metrics above. Decide one of: benign, suspicious, malicious, insufficient evidence.
+
+Respond ONLY with a valid JSON object matching AgentReport.

@@ -20,7 +20,7 @@ type CacheStore interface {
 
 type CompletenessStore interface {
 	MarkProcessed(ctx context.Context, incidentID string) error
-	AddFinding(ctx context.Context, incidentID, agentName string) (wasComplete, nowComplete bool, err error)
+	AddFinding(ctx context.Context, incidentID, agentName string) (wasComplete, nowComplete bool, expectedSet []string, err error)
 	SetExpected(ctx context.Context, incidentID string, expected []string) (wasComplete, nowComplete bool, err error)
 }
 
