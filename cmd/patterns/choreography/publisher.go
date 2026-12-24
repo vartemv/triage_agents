@@ -53,6 +53,6 @@ func main() {
 
 		fmt.Println("Published data:", incident.IncidentID)
 
-		time.Sleep(10 * time.Second)
+		time.Sleep(5 * time.Second)
 	}
 }

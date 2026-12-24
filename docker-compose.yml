@@ -64,6 +64,10 @@ services:
     build:
       context: .
       dockerfile: cmd/llm_mock/Dockerfile
+    environment:
+      - FIXTURES_PATH=/fixtures.json
+    volumes:
+      - "./fixtures.json:/fixtures.json:ro,z"
     ports:
       - "8080:8080"
     networks:
@@ -151,11 +155,13 @@ services:
       dockerfile: cmd/evidence-agent/Dockerfile
     environment:
       - PORT=50051
-      - LLM_BASE_URL=http://llm-mock:8080/v1
+      - LLM_BASE_URL=${LLM_BASE_URL:-http://llm-mock:8080/v1}
+      - LLM_MODEL=${LLM_MODEL}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - redis
       - placement
-      - llm-mock
     networks:
       - triage-agents
   evidence-agent-dapr:
@@ -215,7 +221,10 @@ services:
       dockerfile: cmd/critic-agent/Dockerfile
     environment:
       - PORT=50053
-      - LLM_BASE_URL=http://llm-mock:8080/v1
+      - LLM_BASE_URL=${LLM_BASE_URL:-http://llm-mock:8080/v1}
+      - LLM_MODEL=${LLM_MODEL}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - redis
       - placement

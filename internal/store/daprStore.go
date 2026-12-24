@@ -60,6 +60,9 @@ func (ds *DaprStore) AddReport(ctx context.Context, incidentID string, agent str
 			reports = make(map[string]model.Report)
 		}
 
+		if _, exists := reports[agent]; exists {
+			return nil
+		}
 		reports[agent] = report
 
 		data, err := json.Marshal(reports)

@@ -85,12 +85,13 @@ func main() {
 	plan := []struct {
 		label    string
 		scenario string
+		ruleID   string
 		count    int
 		winSize  int
 	}{
-		{"malicious", "c2_and_port_scan", 10, 40},
-		{"suspicious", "anomalous_probing", 5, 30},
-		{"benign", "benign_lookalike", 10, 40},
+		{"malicious", "c2_and_port_scan", "SIEM-4471", 10, 40},
+		{"suspicious", "anomalous_probing", "SIEM-2890", 5, 30},
+		{"benign", "benign_lookalike", "SIEM-1133", 10, 40},
 	}
 
 	id := 1
@@ -152,7 +153,7 @@ func main() {
 					Telemetry:  telemetry,
 					Alert: model.Alert{
 						Timestamp: firstTS,
-						Rule:      fmt.Sprintf("Automated alert trigger for %s", p.scenario),
+						Rule:      fmt.Sprintf("Automated alert trigger (%s)", p.ruleID),
 						SrcIP:     firstSrc,
 						DstIP:     firstDst,
 						DstPort:   firstPort,

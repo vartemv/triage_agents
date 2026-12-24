@@ -33,7 +33,7 @@ func NewClient() *LLMClient {
 		model:   model,
 		apiKey:  os.Getenv("LLM_API_KEY"),
 		httpClient: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout: 50 * time.Second,
 		},
 	}
 }

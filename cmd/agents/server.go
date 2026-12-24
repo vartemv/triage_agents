@@ -175,7 +175,7 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 	lockReq := &dapr.LockRequest{
 		ResourceID:      key,       // the key
 		LockOwner:       lockOwner, // unique per process/call, needed to safely unlock
-		ExpiryInSeconds: 30,        // the TTL
+		ExpiryInSeconds: 60,        // the TTL
 	}
 
 	resp, err := dClient.TryLockAlpha1(ctx, "lockstore", lockReq)

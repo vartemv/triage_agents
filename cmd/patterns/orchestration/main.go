@@ -69,25 +69,32 @@ func main() {
 	if len(incidents) == 0 {
 		log.Fatal("no incidents found in data/bundles/incidents")
 	}
-	input := model.ToPBIncident(incidents[0])
+	instanceIDs := make([]string, 0, len(incidents))
+	for _, incident := range incidents {
+		input := model.ToPBIncident(incident)
+		instanceID, err := wclient.ScheduleWorkflow(ctx, "OrchestrationWorkflow", workflow.WithInstanceID(input.IncidentId), workflow.WithInput(input))
+		if err != nil {
+			log.Printf("failed to start workflow for incident=%s: %v", input.IncidentId, err)
+			continue
+		}
+		fmt.Printf("workflow started with id: %v\n", instanceID)
+		instanceIDs = append(instanceIDs, instanceID)
+	}
 
-	instanceID, err := wclient.ScheduleWorkflow(ctx, "OrchestrationWorkflow", workflow.WithInstanceID(input.IncidentId), workflow.WithInput(input))
-	if err != nil {
-		log.Fatalf("failed to start workflow: %v", err)
-	}
-	fmt.Printf("workflow started with id: %v\n", instanceID)
-
-	result, err := wclient.WaitForWorkflowCompletion(ctx, instanceID, workflow.WithFetchPayloads(true))
-	if err != nil {
-		log.Fatalf("failed to wait for workflow: %v", err)
-	}
-	fmt.Printf("workflow result: %v\n", result)
-	if result.FailureDetails != nil {
-		fmt.Printf("failure: type=%s message=%s stackTrace=%v\n",
-			result.FailureDetails.ErrorType, result.FailureDetails.ErrorMessage, result.FailureDetails.StackTrace)
-	}
-	if result.Output != nil {
-		fmt.Printf("output: %s\n", result.Output.GetValue())
+	for _, instanceID := range instanceIDs {
+		result, err := wclient.WaitForWorkflowCompletion(ctx, instanceID, workflow.WithFetchPayloads(true))
+		if err != nil {
+			log.Printf("failed to wait for workflow id=%s: %v", instanceID, err)
+			continue
+		}
+		fmt.Printf("workflow result for id=%s: %v\n", instanceID, result)
+		if result.FailureDetails != nil {
+			fmt.Printf("failure: id=%s type=%s message=%s stackTrace=%v\n",
+				instanceID, result.FailureDetails.ErrorType, result.FailureDetails.ErrorMessage, result.FailureDetails.StackTrace)
+		}
+		if result.Output != nil {
+			fmt.Printf("output: id=%s %s\n", instanceID, result.Output.GetValue())
+		}
 	}
 
 	fmt.Println("worker running, waiting for shutdown signal")
