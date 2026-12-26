@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	dapr "github.com/dapr/go-sdk/client"
+	"github.com/vartemv/triage-agents/internal/daprutil"
 )
 
 type LLMClient struct {
@@ -17,6 +20,7 @@ type LLMClient struct {
 	model      string
 	apiKey     string
 	httpClient *http.Client
+	dClient    dapr.Client
 }
 
 func NewClient() *LLMClient {
@@ -28,6 +32,7 @@ func NewClient() *LLMClient {
 	if model == "" {
 		model = "llama3.2"
 	}
+	dClient := daprutil.MustNewClient()
 	return &LLMClient{
 		baseURL: baseURL,
 		model:   model,
@@ -35,10 +40,20 @@ func NewClient() *LLMClient {
 		httpClient: &http.Client{
 			Timeout: 50 * time.Second,
 		},
+		dClient: dClient,
 	}
 }
 
-func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName string) (string, error) {
+func (lc *LLMClient) publishTelemetry(ctx context.Context, event TelemetryEvent) {
+	if lc.dClient == nil {
+		return
+	}
+	if err := lc.dClient.PublishEvent(ctx, telemetryPubsubComponentName, telemetryLogTopic, event); err != nil {
+		log.Printf("[llm-client] agent=%s failed to publish telemetry: %v", event.AgentName, err)
+	}
+}
+
+func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName string, incidentID string) (string, error) {
 	reqBody := ChatRequest{
 		Model: lc.model,
 		Messages: []Message{
@@ -65,6 +80,7 @@ func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName st
 		req.Header.Set("Authorization", "Bearer "+lc.apiKey)
 	}
 
+	req.Header.Set("X-Incident-ID", incidentID)
 	req.Header.Set("X-Agent-Role", agentName)
 
 	start := time.Now()
@@ -74,7 +90,8 @@ func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName st
 		return "", fmt.Errorf("llm http request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	log.Printf("[llm-client] agent=%s response status=%d took=%s", agentName, resp.StatusCode, time.Since(start))
+	latency := time.Since(start)
+	log.Printf("[llm-client] agent=%s response status=%d took=%s", agentName, resp.StatusCode, latency)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -97,5 +114,16 @@ func (lc *LLMClient) QueryModel(ctx context.Context, prompt string, agentName st
 	if content == "" {
 		log.Printf("[llm-client] agent=%s WARNING: LLM returned an empty message content", agentName)
 	}
+
+	lc.publishTelemetry(ctx, TelemetryEvent{
+		AgentName:        agentName,
+		IncidentID:       incidentID,
+		CallLatencyMs:    latency.Milliseconds(),
+		PromptTokens:     parsed.Usage.PromptTokens,
+		CompletionTokens: parsed.Usage.CompletionTokens,
+		TotalTokens:      parsed.Usage.TotalTokens,
+		Timestamp:        time.Now(),
+	})
+
 	return content, nil
 }

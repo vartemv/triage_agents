@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"strconv"
 	"time"
 
 	dapr "github.com/dapr/go-sdk/client"
@@ -22,7 +23,17 @@ import (
 const (
 	auditPubsubComponentName = "incidentspubsub"
 	auditLogTopic            = "auditlog"
+	latencyLogTopic          = "latencylog"
+	criticAgentName          = "critic-agent"
 )
+
+// idempotencyDisabled is the "without idempotency keys" arm of the
+// Idempotency experiment: when true, AnalyzeAndRecord skips the
+// lock+cache short-circuit entirely and calls the LLM fresh on every
+// invocation, so duplicate deliveries (retries, workflow replays,
+// redelivered pub/sub messages) turn into duplicate real LLM calls instead
+// of being collapsed into one.
+var idempotencyDisabled, _ = strconv.ParseBool(os.Getenv("DISABLE_IDEMPOTENCY"))
 
 type agentServer struct {
 	agent     agents.Agent
@@ -157,7 +168,21 @@ func analyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 
 func returnWithLog(ctx context.Context, dClient dapr.Client, agentName string, incident model.Incident, report model.Report, err error) (model.Report, error) {
 	PublishAuditOutput(ctx, dClient, agentName, incident.IncidentID, report)
+	if agentName == criticAgentName {
+		publishIncidentCompleted(ctx, dClient, incident.IncidentID, report)
+	}
 	return report, err
+}
+
+func publishIncidentCompleted(ctx context.Context, dClient dapr.Client, incidentID string, report model.Report) {
+	event := model.IncidentCompletedEvent{
+		IncidentID: incidentID,
+		Decision:   model.ExtractDecision(report.Summary),
+		Timestamp:  time.Now(),
+	}
+	if err := dClient.PublishEvent(ctx, auditPubsubComponentName, latencyLogTopic, event); err != nil {
+		log.Printf("[%s] latency log (completed) publish failed incident=%s: %v", criticAgentName, incidentID, err)
+	}
 }
 
 // AnalyzeAndRecord runs an agent's analysis with cache short-circuiting and
@@ -169,8 +194,15 @@ func AnalyzeAndRecord(ctx context.Context, agent agents.Agent, agentName string,
 	log.Printf("[%s] Checking expected set :  %s", agentName, expectedSet)
 	PublishAuditInput(ctx, dClient, agentName, incident, expectedSet)
 
-	lockOwner := uuid.NewString()
 	key := agentName + ":" + incident.IncidentID
+
+	if idempotencyDisabled {
+		log.Printf("[%s] idempotency disabled, calling LLM unconditionally for incident=%s", agentName, incident.IncidentID)
+		report, err := analyzeAndRecord(ctx, agent, agentName, incident, cache, reports, key)
+		return returnWithLog(ctx, dClient, agentName, incident, report, err)
+	}
+
+	lockOwner := uuid.NewString()
 
 	lockReq := &dapr.LockRequest{
 		ResourceID:      key,       // the key

@@ -41,7 +41,7 @@ func (ea *EvidenceAgent) Analyze(ctx context.Context, incident model.Incident) (
 		}
 		log.Printf("[%s] incident=%s prompt sent to LLM:\n%s", ea.Name, incident.IncidentID, prompt)
 
-		response, err := ea.Client.QueryModel(ctx, prompt, ea.Name)
+		response, err := ea.Client.QueryModel(ctx, prompt, ea.Name, incident.IncidentID)
 		if err != nil {
 			log.Printf("[%s] incident=%s LLM query failed: %v", ea.Name, incident.IncidentID, err)
 			return model.Report{Summary: "Query problem"}, err
@@ -51,4 +51,3 @@ func (ea *EvidenceAgent) Analyze(ctx context.Context, incident model.Incident) (
 		return model.Report{Summary: response}, nil
 	}
 }
-

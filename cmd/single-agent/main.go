@@ -4,23 +4,19 @@ import (
 	"context"
 	"log"
 	"os"
+	"time"
 
-	"github.com/vartemv/triage-agents/cmd/agents"
+	dapr "github.com/dapr/go-sdk/client"
 	"github.com/vartemv/triage-agents/internal/llm"
 	"github.com/vartemv/triage-agents/internal/model"
 	"github.com/vartemv/triage-agents/internal/model/dataloader"
 )
 
-const agentName = "single"
-
-// singleAgentInput feeds the one consolidated prompt everything the decomposed
-// pipeline would have split across evidence-agent and threat-intel-agent, so
-// this baseline produces the same kind of final decision the critic does,
-// using a single LLM call per incident instead of three.
-type singleAgentInput struct {
-	model.ParsedIncident
-	ThreatIntel string `json:"threat_intel"`
-}
+const (
+	agentName           = "single"
+	pubsubComponentName = "incidentspubsub"
+	latencyLogTopic     = "latencylog"
+)
 
 func main() {
 	pc, err := llm.NewPromptCreator()
@@ -29,14 +25,13 @@ func main() {
 	}
 	client := llm.NewClient()
 
-	blocklistLoader := dataloader.NewDirCSVLoader(os.DirFS("."), "data/reputation/ipblocklist_aggressive.csv")
-	snapshot, err := blocklistLoader.Load(context.Background())
+	dClient, err := dapr.NewClient()
 	if err != nil {
-		log.Fatalf("failed to load blocklist snapshot: %v", err)
+		log.Printf("[%s] no dapr sidecar available, latency events will not be published: %v", agentName, err)
+		dClient = nil
+	} else {
+		defer dClient.Close()
 	}
-	// Reused as-is: this never calls the LLM, so it doesn't add to the
-	// per-incident LLM call count we're trying to keep at one.
-	threatIntel := agents.NewThreatIntelAgent("threat-intel", snapshot)
 
 	incidentLoader := dataloader.NewDirJSONLoader(os.DirFS("."), "data/bundles/incidents")
 	incidents, err := incidentLoader.Load(context.Background())
@@ -51,16 +46,9 @@ func main() {
 	for _, incident := range incidents {
 		log.Printf("[%s] incident=%s starting analysis", agentName, incident.IncidentID)
 
-		tiReport, err := threatIntel.Analyze(ctx, incident)
-		if err != nil {
-			log.Printf("[%s] incident=%s threat-intel check failed: %v", agentName, incident.IncidentID, err)
-			continue
-		}
+		publishLatencyEvent(ctx, dClient, model.IncidentQueuedEvent{IncidentID: incident.IncidentID, Timestamp: time.Now()})
 
-		data := singleAgentInput{
-			ParsedIncident: model.ParseIncident(incident),
-			ThreatIntel:    tiReport.Summary,
-		}
+		data := model.ParseIncident(incident)
 
 		prompt, err := pc.Build(agentName, data)
 		if err != nil {
@@ -69,11 +57,26 @@ func main() {
 		}
 		log.Printf("[%s] incident=%s prompt sent to LLM:\n%s", agentName, incident.IncidentID, prompt)
 
-		response, err := client.QueryModel(ctx, prompt, agentName)
+		response, err := client.QueryModel(ctx, prompt, agentName, incident.IncidentID)
 		if err != nil {
 			log.Printf("[%s] incident=%s LLM query failed: %v", agentName, incident.IncidentID, err)
 			continue
 		}
 		log.Printf("[%s] incident=%s LLM response:\n%s", agentName, incident.IncidentID, response)
+
+		publishLatencyEvent(ctx, dClient, model.IncidentCompletedEvent{
+			IncidentID: incident.IncidentID,
+			Decision:   model.ExtractDecision(response),
+			Timestamp:  time.Now(),
+		})
+	}
+}
+
+func publishLatencyEvent(ctx context.Context, dClient dapr.Client, event any) {
+	if dClient == nil {
+		return
+	}
+	if err := dClient.PublishEvent(ctx, pubsubComponentName, latencyLogTopic, event); err != nil {
+		log.Printf("[%s] failed to publish latency event: %v", agentName, err)
 	}
 }

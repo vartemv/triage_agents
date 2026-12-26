@@ -1,0 +1,7 @@
+architecture,scenario,run,recovery_seconds,completed_incidents,total_incidents,duplicate_output_events
+orchestration,A,1,54.6,25,25,0
+orchestration,A,2,55.3,25,25,0
+orchestration,A,3,54.6,25,25,0
+choreography,A,1,68.3,25,25,0
+choreography,A,2,67.4,25,25,0
+choreography,A,2,67.7,25,25,0

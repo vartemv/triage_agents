@@ -1,0 +1,19 @@
+apiVersion: dapr.io/v1alpha1
+kind: Resiliency
+metadata:
+  name: agent-resiliency
+scopes:
+  - evidence-agent
+  - critic-agent
+spec:
+  policies:
+    retries:
+      pubsubRetry:
+        policy: constant
+        duration: 5s
+        maxRetries: 24
+  targets:
+    components:
+      incidentspubsub:
+        inbound:
+          retry: pubsubRetry

@@ -18,12 +18,10 @@ Deterministic Flow Metrics:
 - Observed Ports: {{range .ObservedPorts}}{{.}} {{end}}
 - State Counts: {{range $state, $count := .StateCounts}}{{$state}}={{$count}} {{end}}
 
-Threat Intelligence (blocklist check):
-{{.ThreatIntel}}
-
 Telemetry Sample (first 10 rows):
 {{- range $i, $line := slice .Incident.Telemetry 0 (min (len .Incident.Telemetry) 10)}}
 {{$i}}: {{$line}}
 {{- end}}
 
-Weigh the threat intelligence against the deterministic metrics above. Decide one of: benign, suspicious, malicious, insufficient evidence.
+Weigh the deterministic metrics and telemetry above. Decide one of: benign, suspicious, malicious, insufficient evidence.
+Provide analysis as valid JSON with format {"decision":"", "reasoning":""}

@@ -62,7 +62,7 @@ func (ca *CriticAgent) Analyze(ctx context.Context, incident model.Incident) (mo
 		}
 		log.Printf("[%s] incident=%s prompt sent to LLM:\n%s", ca.Name, incident.IncidentID, prompt)
 
-		response, err := ca.Client.QueryModel(ctx, prompt, ca.Name)
+		response, err := ca.Client.QueryModel(ctx, prompt, ca.Name, incident.IncidentID)
 		if err != nil {
 			log.Printf("[%s] incident=%s LLM query failed: %v", ca.Name, incident.IncidentID, err)
 			return model.Report{Summary: "Query problem"}, err

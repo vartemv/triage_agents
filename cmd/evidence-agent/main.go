@@ -10,6 +10,7 @@ import (
 
 	"github.com/vartemv/triage-agents/cmd/agents"
 	spec "github.com/vartemv/triage-agents/internal/agents"
+	"github.com/vartemv/triage-agents/internal/daprutil"
 	pb "github.com/vartemv/triage-agents/internal/grpc"
 	"github.com/vartemv/triage-agents/internal/llm"
 	"github.com/vartemv/triage-agents/internal/model"
@@ -30,10 +31,7 @@ func main() {
 	}
 	client := llm.NewClient()
 
-	dClient, err := dapr.NewClient()
-	if err != nil {
-		log.Fatal(err)
-	}
+	dClient := daprutil.MustNewClient()
 
 	cacheStore := store.NewCacheDaprStore(dClient, "llmcache")
 	reportStore := store.NewDaprStore(dClient, "statestore", 5)

@@ -74,6 +74,46 @@ services:
       - triage-agents
 
   ############################
+  # Single-agent baseline + Dapr sidecar
+  ############################
+  single-agent:
+    profiles: ["single-agent"]
+    build:
+      context: .
+      dockerfile: cmd/single-agent/Dockerfile
+    environment:
+      - LLM_BASE_URL=${LLM_BASE_URL:-http://llm-mock:8080/v1}
+      - LLM_MODEL=${LLM_MODEL}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - "./data/bundles/incidents/:/app/data/bundles/incidents:ro,z"
+      - "./data/reputation/:/app/data/reputation:ro,z"
+    depends_on:
+      - redis
+      - placement
+    networks:
+      - triage-agents
+  single-agent-dapr:
+    profiles: ["single-agent"]
+    image: "daprio/daprd:edge"
+    command: ["./daprd",
+     "-app-id", "single-agent",
+     "-placement-host-address", "placement:50007",
+     "-scheduler-host-address", "scheduler:50006",
+     "-dapr-http-port", "3500",
+     "-dapr-grpc-port", "50001",
+     "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
+    volumes:
+      - "./dapr_components/:/components:z"
+    depends_on:
+      - single-agent
+    network_mode: "service:single-agent"
+
+  ############################
   # Orhestration workflow + Dapr sidecar
   ############################
   orchestration:
@@ -81,6 +121,11 @@ services:
     build:
       context: .
       dockerfile: cmd/patterns/orchestration/Dockerfile
+    environment:
+      - SEQUENTIAL=${SEQUENTIAL:-false}
+      - ACTIVITY_TIMEOUT_SECS=${ACTIVITY_TIMEOUT_SECS:-0}
+      - DUPLICATE_PUBLISH_COUNT=${DUPLICATE_PUBLISH_COUNT:-1}
+      - LOAD_INCIDENT_COUNT=${LOAD_INCIDENT_COUNT:-0}
     volumes:
       - "./data/bundles/incidents/:/app/data/bundles/incidents:ro,z"
     depends_on:
@@ -101,6 +146,9 @@ services:
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:
@@ -120,6 +168,10 @@ services:
     build:
       context: .
       dockerfile: cmd/patterns/choreography/Dockerfile
+    environment:
+      - SEQUENTIAL=${SEQUENTIAL:-false}
+      - DUPLICATE_PUBLISH_COUNT=${DUPLICATE_PUBLISH_COUNT:-1}
+      - LOAD_INCIDENT_COUNT=${LOAD_INCIDENT_COUNT:-0}
     volumes:
       - "./data/bundles/incidents/:/app/data/bundles/incidents:ro,z"
     depends_on:
@@ -140,6 +192,9 @@ services:
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:
@@ -157,6 +212,7 @@ services:
       - PORT=50051
       - LLM_BASE_URL=${LLM_BASE_URL:-http://llm-mock:8080/v1}
       - LLM_MODEL=${LLM_MODEL}
+      - DISABLE_IDEMPOTENCY=${DISABLE_IDEMPOTENCY:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -175,6 +231,9 @@ services:
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:
@@ -190,6 +249,7 @@ services:
       dockerfile: cmd/threatintel-agent/Dockerfile
     environment:
       - PORT=50052
+      - DISABLE_IDEMPOTENCY=${DISABLE_IDEMPOTENCY:-false}
     depends_on:
       - redis
       - placement
@@ -206,6 +266,9 @@ services:
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:
@@ -223,6 +286,7 @@ services:
       - PORT=50053
       - LLM_BASE_URL=${LLM_BASE_URL:-http://llm-mock:8080/v1}
       - LLM_MODEL=${LLM_MODEL}
+      - DISABLE_IDEMPOTENCY=${DISABLE_IDEMPOTENCY:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -242,6 +306,9 @@ services:
      "-dapr-http-port", "3500",
      "-dapr-grpc-port", "50001",
      "-components-path", "/components"]
+    environment:
+      - PUBSUB_PROCESSING_TIMEOUT_MS=${PUBSUB_PROCESSING_TIMEOUT_MS:-60000}
+      - PUBSUB_REDELIVER_INTERVAL_MS=${PUBSUB_REDELIVER_INTERVAL_MS:-15000}
     volumes:
       - "./dapr_components/:/components:z"
     depends_on:

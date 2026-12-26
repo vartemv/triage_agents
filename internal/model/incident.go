@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -35,6 +37,24 @@ type Incident struct {
 	Telemetry  []string `json:"telemetry"`
 }
 
+// BuildLoadBatch produces a batch of `count` incidents for the Load
+// experiment by cycling through `base` (the real fixtures) and reassigning
+// IDs under a dedicated "inc-load-NNNN" namespace, so the batch size is
+// decoupled from the fixed 25-incident dataset and never collides with IDs
+// used by the other experiments. If count <= 0, base is returned unchanged.
+func BuildLoadBatch(base []Incident, count int) []Incident {
+	if count <= 0 || len(base) == 0 {
+		return base
+	}
+	batch := make([]Incident, count)
+	for i := 0; i < count; i++ {
+		inc := base[i%len(base)]
+		inc.IncidentID = fmt.Sprintf("inc-load-%04d", i+1)
+		batch[i] = inc
+	}
+	return batch
+}
+
 type ParsedIncident struct {
 	Incident            Incident       `json:"incident"`
 	TotalFlows          int            `json:"total_flows"`
@@ -52,6 +72,24 @@ type ParsedIncident struct {
 
 type Report struct {
 	Summary string `json:"summary"`
+}
+
+// ExtractDecision pulls the final verdict out of a raw LLM response string.
+// critic-agent's and single-agent's responses are {"decision": "...", "reasoning": "..."};
+// evidence-agent's intermediate response instead uses {"suggestion": "...", "reasoning": "..."}.
+// Returns "" if the summary isn't valid JSON or carries neither key.
+func ExtractDecision(summary string) string {
+	var parsed struct {
+		Decision   string `json:"decision"`
+		Suggestion string `json:"suggestion"`
+	}
+	if err := json.Unmarshal([]byte(summary), &parsed); err != nil {
+		return ""
+	}
+	if parsed.Decision != "" {
+		return parsed.Decision
+	}
+	return parsed.Suggestion
 }
 
 type FindingEvent struct {
@@ -80,6 +118,24 @@ type AuditOutputEvent struct {
 	AgentName  string    `json:"agent_name"`
 	IncidentID string    `json:"incident_id"`
 	Report     Report    `json:"report"`
+	Timestamp  time.Time `json:"timestamp"`
+}
+
+// IncidentQueuedEvent marks the moment an incident is first handed off to the
+// pipeline (published to the "incidents" topic, or scheduled as a workflow
+// instance) - the anchor for measuring true end-to-end latency, paired
+// against critic-agent's AuditOutputEvent for the same incident.
+type IncidentQueuedEvent struct {
+	IncidentID string    `json:"incident_id"`
+	Timestamp  time.Time `json:"timestamp"`
+}
+
+// IncidentCompletedEvent marks the moment critic-agent produces the final
+// decision for an incident - the closing bookend for end-to-end latency,
+// paired against IncidentQueuedEvent for the same incident.
+type IncidentCompletedEvent struct {
+	IncidentID string    `json:"incident_id"`
+	Decision   string    `json:"decision,omitempty"`
 	Timestamp  time.Time `json:"timestamp"`
 }
 

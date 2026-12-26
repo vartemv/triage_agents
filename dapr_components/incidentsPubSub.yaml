@@ -10,3 +10,20 @@ spec:
       value: redis:6379
     - name: redisPassword
       value: ""
+    # Both default to Dapr's normal values (60s/15s) unless overridden via
+    # these env vars - used to shrink processingTimeout below llm-mock's
+    # injected latency for the Idempotency experiment, forcing a genuine
+    # concurrent redelivery of a message that's still being processed rather
+    # than relying on a process kill (which can't produce that scenario).
+    # redeliverInterval must be plain milliseconds, not a duration string -
+    # see https://github.com/dapr/components-contrib/issues/4600.
+    - name: processingTimeout
+      envRef: PUBSUB_PROCESSING_TIMEOUT_MS
+    - name: redeliverInterval
+      envRef: PUBSUB_REDELIVER_INTERVAL_MS
+    - name: concurrency
+      value: 2000
+    - name: queueDepth
+      value: 10000
+    - name: processingTimeout
+      value: 300s

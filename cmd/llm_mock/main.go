@@ -30,7 +30,7 @@ type Stats struct {
 
 var (
 	cfgMu     sync.RWMutex
-	cfg       = FaultConfig{LatencyMs: 50, FailMode: "http_503"}
+	cfg       = FaultConfig{LatencyMs: 5000, FailMode: "http_503"}
 	fixtures  = map[string]string{}
 	statsMu   sync.Mutex
 	callsByID = map[string]uint64{}
